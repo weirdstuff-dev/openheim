@@ -4,11 +4,11 @@ use crate::config::AgentConfig;
 use crate::core::context::{ContextFitter, Fitted, MAX_OVERFLOW_RETRIES};
 use crate::core::llm::{LlmChunk, LlmClient};
 use crate::core::models::*;
-use crate::core::permission::PermissionRequest;
+use crate::core::permission::{PermissionDecision, PermissionRequest};
 use crate::core::turn::TurnContext;
 use crate::error::{Error, Result};
 use crate::memory::PromptBuilder;
-use crate::tools::ToolExecutor;
+use crate::tools::{ApprovalScope, ToolExecutor};
 
 /// The result recorded for a tool call whose turn was cancelled before it
 /// finished.
@@ -379,6 +379,10 @@ where
                         if !arguments_are_usable(&tool_call.arguments) {
                             return None;
                         }
+                        let scope = tool_executor.capabilities(&tool_call.name).approval_scope;
+                        if scope == ApprovalScope::NotRequired {
+                            return Some(PermissionDecision::AllowOnce);
+                        }
                         let request = PermissionRequest::new(
                             &tool_call.id,
                             &tool_call.name,
@@ -525,6 +529,7 @@ mod tests {
             work_dir: std::path::Path::new("."),
             cwd: std::path::Path::new("."),
             client_io: &NoClientIo,
+            interaction: &crate::core::interaction::NoInteraction,
         };
         let config = AgentConfig {
             max_iterations: 10,

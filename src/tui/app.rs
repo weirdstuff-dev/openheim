@@ -17,6 +17,7 @@ use crate::{
 };
 
 use super::permission::PendingPermission;
+use super::question::{PendingQuestions, QuestionQueue, Resolved};
 use super::render::{self, FooterLabels};
 use super::state::{
     AgentChannels, AgentCommand, InputLine, Overlay, PermissionQueue, Theme, Transcript,
@@ -86,7 +87,8 @@ fn prompt_text(text: &str) -> &str {
 }
 
 /// The terminal UI's state: a base screen (welcome or chat), at most one
-/// popup over it, and the permission-prompt queue over everything.
+/// popup over it, the questions from `ask_user` over that, and the
+/// permission-prompt queue over everything.
 pub(super) struct App {
     pub(super) transcript: Transcript,
     input: InputLine,
@@ -99,6 +101,7 @@ pub(super) struct App {
     screen: Screen,
     overlay: Option<Overlay>,
     permissions: PermissionQueue,
+    questions: QuestionQueue,
     /// The session's provider, model and effort level, for the footer.
     agent_config: AgentConfig,
     mode: AgentMode,
@@ -132,6 +135,7 @@ impl App {
             screen: Screen::Welcome,
             overlay: None,
             permissions: PermissionQueue::default(),
+            questions: QuestionQueue::default(),
             agent_config,
             mode: AgentMode::Execute,
             app_config,
@@ -308,17 +312,40 @@ impl App {
         }
     }
 
+    pub(super) fn handle_question_request(&mut self, request: PendingQuestions) {
+        self.questions.push(request);
+    }
+
+    /// Notes answered or dismissed questions in the transcript.
+    fn note_questions(&mut self, resolved: Resolved) {
+        match resolved {
+            Resolved::Answered(answers) => {
+                for (question, answer) in answers {
+                    self.push(ChatItem::SystemInfo(format!("{question} → {answer}")));
+                }
+            }
+            Resolved::Dismissed => {
+                self.push(ChatItem::SystemInfo("dismissed the questions".to_string()));
+            }
+        }
+    }
+
     pub(super) fn handle_key(&mut self, key: KeyEvent) {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             self.handle_ctrl_c(Instant::now());
             return;
         }
         self.quit_armed_until = None;
-        // Topmost layer first: a permission prompt, then a popup, then the
-        // input line.
+        // Topmost layer first: a permission prompt, then questions, then a
+        // popup, then the input line.
         self.permissions.prune_stale();
+        self.questions.prune_stale();
         if !self.permissions.is_empty() {
             self.handle_permission_key(key);
+        } else if !self.questions.is_empty() {
+            if let Some(resolved) = self.questions.handle_key(key) {
+                self.note_questions(resolved);
+            }
         } else if self.overlay.is_some() {
             self.handle_overlay_key(key);
         } else {
@@ -328,12 +355,21 @@ impl App {
 
     /// Inserts pasted text at the cursor, newlines and all; only Enter sends
     /// the prompt. Line endings become `\n`, and control characters other
-    /// than newline and tab are dropped. Ignored while a permission prompt
-    /// or popup has focus.
+    /// than newline and tab are dropped. Goes into the free-text answer
+    /// while questions are on screen; ignored while a permission prompt or
+    /// popup has focus.
     pub(super) fn handle_paste(&mut self, text: &str) {
         self.quit_armed_until = None;
         self.permissions.prune_stale();
-        if !self.permissions.is_empty() || self.overlay.is_some() {
+        self.questions.prune_stale();
+        if !self.permissions.is_empty() {
+            return;
+        }
+        if !self.questions.is_empty() {
+            self.questions.paste(text);
+            return;
+        }
+        if self.overlay.is_some() {
             return;
         }
         let normalized: String = text
@@ -732,6 +768,7 @@ impl App {
 
     pub(super) fn draw(&mut self, f: &mut Frame) {
         self.permissions.prune_stale();
+        self.questions.prune_stale();
 
         let area = f.area();
         let chunks = Layout::default()
@@ -764,7 +801,8 @@ impl App {
             },
             right: self.footer_summary(),
         };
-        let input_has_focus = self.overlay.is_none() && self.permissions.is_empty();
+        let input_has_focus =
+            self.overlay.is_none() && self.permissions.is_empty() && self.questions.is_empty();
         render::render_input_bar(f, input_area, &self.input, &labels, input_has_focus, theme);
 
         match &self.overlay {
@@ -787,6 +825,10 @@ impl App {
                 render::render_theme_picker(f, area, *selected, &self.theme.name, theme)
             }
             None => {}
+        }
+
+        if let Some(view) = self.questions.view() {
+            render::render_question_prompt(f, area, &view, theme);
         }
 
         if let Some(request) = self.permissions.front() {

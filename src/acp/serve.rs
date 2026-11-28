@@ -21,6 +21,7 @@ use tokio::sync::RwLock;
 use crate::{
     client::OpenheimClient,
     core::client_io::ClientIo,
+    core::interaction::UserInteraction,
     core::models::Effort,
     core::permission::PermissionGate,
     core::runtime::{AgentMode, AgentState},
@@ -30,6 +31,7 @@ use crate::{
 use super::{
     client_io::AcpClientIo,
     convert::convert_prompt_blocks,
+    interaction::AcpInteraction,
     permission::AcpPermissionGate,
     util::{
         EFFORT_CONFIG_ID, MODEL_CONFIG_ID, conversation_metas_to_session_info, map_stop_reason,
@@ -169,6 +171,11 @@ pub(crate) async fn serve_state(
                     session_id: session_key.clone(),
                     client_capabilities: client_capabilities_prompt.clone(),
                 }) as Arc<dyn ClientIo>;
+                let interaction = Arc::new(AcpInteraction {
+                    cx: cx.clone(),
+                    session_id: session_key.clone(),
+                    client_capabilities: client_capabilities_prompt.clone(),
+                }) as Arc<dyn UserInteraction>;
 
                 // The turn runs in its own task: handlers block the event loop,
                 // which must stay free to read the client's replies to
@@ -190,6 +197,7 @@ pub(crate) async fn serve_state(
                             prompt_blocks,
                             permission_gate,
                             client_io,
+                            interaction,
                             move |event| {
                                 if let Some(update) =
                                     stream_event_to_session_update(event, executor.as_ref())

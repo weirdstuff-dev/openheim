@@ -1,5 +1,6 @@
 mod app;
 mod permission;
+mod question;
 mod render;
 mod state;
 mod types;
@@ -25,6 +26,7 @@ use tokio::sync::mpsc;
 use crate::{
     client::{OpenheimClient, SessionHandle},
     core::{
+        interaction::UserInteraction,
         models::{Effort, StopReason},
         permission::PermissionGate,
         runtime::AgentMode,
@@ -33,6 +35,7 @@ use crate::{
 
 use app::App;
 use permission::TuiPermissionGate;
+use question::TuiInteraction;
 use state::{AgentChannels, AgentCommand};
 use types::{AgentUpdate, ChatItem};
 
@@ -118,13 +121,16 @@ pub async fn run(client: OpenheimClient, skills: Vec<String>) -> crate::error::R
     let (permission_tx, mut permission_rx) =
         mpsc::unbounded_channel::<permission::PendingPermission>();
     let permission_gate: Arc<dyn PermissionGate> = Arc::new(TuiPermissionGate::new(permission_tx));
+    let (question_tx, mut question_rx) = mpsc::unbounded_channel::<question::PendingQuestions>();
+    let interaction: Arc<dyn UserInteraction> = Arc::new(TuiInteraction::new(question_tx));
 
     let session = client
         .new_session()
         .skills(skills.clone())
         .start()
         .await?
-        .permission_gate(permission_gate.clone());
+        .permission_gate(permission_gate.clone())
+        .interaction(interaction.clone());
 
     let (update_tx, mut update_rx) = mpsc::unbounded_channel::<AgentUpdate>();
     let (commands_tx, commands_rx) = mpsc::unbounded_channel::<AgentCommand>();
@@ -134,6 +140,7 @@ pub async fn run(client: OpenheimClient, skills: Vec<String>) -> crate::error::R
         AgentTask {
             client: client.clone(),
             permission_gate,
+            interaction,
             skills: skills.clone(),
             default_provider: agent_config.provider_name.clone(),
             default_model: agent_config.model.clone(),
@@ -218,6 +225,9 @@ pub async fn run(client: OpenheimClient, skills: Vec<String>) -> crate::error::R
             Some(request) = permission_rx.recv() => {
                 app.handle_permission_request(request);
             }
+            Some(request) = question_rx.recv() => {
+                app.handle_question_request(request);
+            }
         }
     }
 
@@ -237,6 +247,7 @@ pub async fn run(client: OpenheimClient, skills: Vec<String>) -> crate::error::R
 struct AgentTask {
     client: OpenheimClient,
     permission_gate: Arc<dyn PermissionGate>,
+    interaction: Arc<dyn UserInteraction>,
     /// For `:new`: the same skills as at startup.
     skills: Vec<String>,
     /// The model a new session falls back to when the active one no
@@ -393,7 +404,9 @@ impl AgentTask {
                 return None;
             }
         };
-        let restored = restored.permission_gate(self.permission_gate.clone());
+        let restored = restored
+            .permission_gate(self.permission_gate.clone())
+            .interaction(self.interaction.clone());
         // Sent as one batch, so the app repaints once.
         let mut history = Vec::new();
         if let Some(warning) = loaded.warning {
@@ -437,7 +450,9 @@ impl AgentTask {
             .start()
             .await
         {
-            Ok(new_session) => new_session.permission_gate(self.permission_gate.clone()),
+            Ok(new_session) => new_session
+                .permission_gate(self.permission_gate.clone())
+                .interaction(self.interaction.clone()),
             Err(e) => {
                 self.send(AgentUpdate::Error(e.to_string()));
                 return None;
@@ -569,6 +584,7 @@ mod tests {
         let task = AgentTask {
             client: client.clone(),
             permission_gate: Arc::new(crate::core::permission::AllowAll),
+            interaction: Arc::new(crate::core::interaction::NoInteraction),
             skills: vec![],
             default_provider: "local".into(),
             default_model: "m1".into(),
@@ -632,6 +648,7 @@ mod tests {
         let task = AgentTask {
             client: client.clone(),
             permission_gate: Arc::new(crate::core::permission::AllowAll),
+            interaction: Arc::new(crate::core::interaction::NoInteraction),
             skills: vec![],
             default_provider: "local".into(),
             default_model: "m1".into(),

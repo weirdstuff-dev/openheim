@@ -3,6 +3,7 @@
 
 mod acp;
 mod agent;
+mod ask_user;
 mod common;
 mod config;
 mod mcp;

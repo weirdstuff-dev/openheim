@@ -11,6 +11,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use crate::core::client_io::ClientIo;
+use crate::core::interaction::{NoInteraction, UserInteraction};
 use crate::core::permission::PermissionGate;
 use crate::error::Result;
 
@@ -18,8 +19,9 @@ use crate::error::Result;
 /// every [`crate::tools::ToolHandler::execute`].
 ///
 /// A tool that runs nested turns (`delegate_task`) passes it
-/// straight through, so a subagent is cancelled with its parent and asks the
-/// same permission gate (wrapped so each request names the subagent).
+/// straight through, so a subagent is cancelled with its parent, asks the
+/// same permission gate (wrapped so each request names the subagent) and
+/// puts its questions to the same user.
 #[non_exhaustive]
 pub struct TurnContext<'a> {
     /// Fires when the turn is cancelled; long-running tools should race
@@ -37,11 +39,15 @@ pub struct TurnContext<'a> {
     /// editor's unsaved buffers); [`crate::core::client_io::NoClientIo`]
     /// when there is none.
     pub client_io: &'a dyn ClientIo,
+    /// Asks the user questions mid-turn (`ask_user`);
+    /// [`NoInteraction`] when there is nobody to ask.
+    pub interaction: &'a dyn UserInteraction,
 }
 
 impl<'a> TurnContext<'a> {
-    /// A context whose `cwd` is `work_dir`; set another with
-    /// [`Self::with_cwd`].
+    /// A context whose `cwd` is `work_dir` and whose `interaction` is
+    /// [`NoInteraction`]; set others with [`Self::with_cwd`] and
+    /// [`Self::with_interaction`].
     pub fn new(
         cancel: &'a CancellationToken,
         permission_gate: &'a Arc<dyn PermissionGate>,
@@ -54,11 +60,17 @@ impl<'a> TurnContext<'a> {
             work_dir,
             cwd: work_dir,
             client_io,
+            interaction: &NoInteraction,
         }
     }
 
     pub fn with_cwd(mut self, cwd: &'a Path) -> Self {
         self.cwd = cwd;
+        self
+    }
+
+    pub fn with_interaction(mut self, interaction: &'a dyn UserInteraction) -> Self {
+        self.interaction = interaction;
         self
     }
 

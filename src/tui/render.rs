@@ -938,6 +938,107 @@ pub(crate) fn render_permission_prompt(
     f.render_widget(Paragraph::new(lines), inner);
 }
 
+/// The question on screen: its text, its options (ticked boxes for a
+/// multi-select question), and a free-text row last. Long text keeps the
+/// end in view, where the user is typing.
+pub(crate) fn render_question_prompt(
+    f: &mut Frame,
+    area: Rect,
+    view: &super::question::QuestionView<'_>,
+    theme: Color,
+) {
+    let question = view.question;
+    let popup_w = area.width.saturating_sub(8).clamp(40, 76);
+    let inner_w = popup_w.saturating_sub(2) as usize;
+
+    let text_lines = word_wrap(&question.question, inner_w.max(1));
+    let body_h = text_lines.len() as u16 + 1 /* blank */ + question.options.len() as u16 + 1;
+    let popup_h = (body_h + 2).min(area.height.saturating_sub(4));
+    let popup_rect = centered_popup(area, popup_w, popup_h);
+    f.render_widget(Clear, popup_rect);
+
+    let accent = Style::default().fg(theme);
+    let title = if view.total > 1 {
+        format!(" question {}/{} ", view.number, view.total)
+    } else {
+        " question ".to_string()
+    };
+    let hints = if question.multi_select {
+        " ↑/↓ space: tick  type: own answer  enter  esc: dismiss "
+    } else {
+        " ↑/↓  type: own answer  enter  esc: dismiss "
+    };
+    let block = Block::default()
+        .title(Line::from(Span::styled(title, accent.add_modifier(Modifier::BOLD))).centered())
+        .title_bottom(Line::from(Span::styled(hints, accent)).centered())
+        .borders(Borders::ALL)
+        .border_style(accent);
+    let inner = block.inner(popup_rect);
+    f.render_widget(block, popup_rect);
+    if inner.height == 0 {
+        return;
+    }
+
+    let bold_white = Style::default()
+        .fg(Color::White)
+        .add_modifier(Modifier::BOLD);
+    let mut lines: Vec<Line<'static>> = text_lines
+        .into_iter()
+        .map(|line| Line::styled(line, bold_white))
+        .collect();
+    lines.push(Line::raw(""));
+
+    let inner_w = inner.width as usize;
+    for (i, option) in question.options.iter().enumerate() {
+        let marker = match (question.multi_select, view.checked.get(i).copied()) {
+            (true, Some(true)) => "[x]",
+            (true, _) => "[ ]",
+            (false, _) => " • ",
+        };
+        let label = format!(" {marker} {}", option.label);
+        if i == view.cursor {
+            let row = match &option.description {
+                Some(description) => format!("{label} — {description}"),
+                None => label,
+            };
+            lines.push(highlight_row(&row, inner_w));
+        } else {
+            let mut spans = vec![Span::styled(label, Style::default().fg(Color::White))];
+            if let Some(description) = &option.description {
+                spans.push(Span::styled(
+                    format!(" — {description}"),
+                    Style::default().fg(Color::DarkGray),
+                ));
+            }
+            lines.push(Line::from(spans));
+        }
+    }
+
+    let free_text_selected = view.cursor >= question.options.len();
+    let prefix = if question.options.is_empty() {
+        " answer: "
+    } else {
+        " other: "
+    };
+    let cursor = if free_text_selected { "▏" } else { "" };
+    // Keep the end of a long answer in view.
+    let room = inner_w.saturating_sub(prefix.chars().count() + cursor.chars().count());
+    let typed: String = {
+        let chars: Vec<char> = view.text.chars().collect();
+        chars[chars.len().saturating_sub(room)..].iter().collect()
+    };
+    if free_text_selected {
+        lines.push(highlight_row(&format!("{prefix}{typed}{cursor}"), inner_w));
+    } else {
+        lines.push(Line::from(vec![
+            Span::styled(prefix, Style::default().fg(Color::DarkGray)),
+            Span::styled(typed, Style::default().fg(Color::White)),
+        ]));
+    }
+
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
 fn word_wrap(text: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return text.lines().map(String::from).collect();
