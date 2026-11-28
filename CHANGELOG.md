@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Built-in `ask_user` tool: the model asks the user 1 to 4 questions (free text, or 2 to 6 options with optional multi-select) and gets the answers back as the tool result. It's read-only, so Plan mode keeps it, and never goes through the permission gate. The TUI shows the questions inline; ACP clients that set `clientCapabilities._meta.openheim.askUser` get an `_openheim/ask_user` request (see `docs/api.md`). Where nobody can be asked (`openheim run`, other ACP clients) it tells the model to carry on with its best judgment.
+- `UserInteraction` (`openheim::core::interaction`): a channel for tools to ask the user questions mid-turn, handed to every tool as `TurnContext::interaction` and set per session with `SessionHandle::interaction`. Defaults to `NoInteraction`. Subagents use their parent's.
+- `ApprovalScope::NotRequired`, for tools that run without asking the permission gate.
+
 ## [0.19.0] - 2026-11-17
 
 ### Added

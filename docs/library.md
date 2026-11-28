@@ -405,9 +405,39 @@ let session = client
     .permission_gate(Arc::new(CliConfirmGate));
 ```
 
-`PermissionGate::check` is called before a tool call executes — including tool calls made by a `delegate_task` subagent, which asks the parent turn's gate rather than always-allowing. A subagent's calls never appear in the session's events, so for those `request.subagent` holds the subagent's name (`"inline"` for an inline one); show it when asking. Your gate only has to ask. The runtime remembers `AllowAlways`/`RejectAlways` answers for the rest of the session and returns them for matching calls without calling your gate again. Most tools match by tool name; `execute_command` matches only the exact same command string.
+`PermissionGate::check` is called before a tool call executes — including tool calls made by a `delegate_task` subagent, which asks the parent turn's gate rather than always-allowing. A subagent's calls never appear in the session's events, so for those `request.subagent` holds the subagent's name (`"inline"` for an inline one); show it when asking. Your gate only has to ask. The runtime remembers `AllowAlways`/`RejectAlways` answers for the rest of the session and returns them for matching calls without calling your gate again. Most tools match by tool name; `execute_command` matches only the exact same command string. `ask_user` never reaches your gate.
 
-`.client_io(Arc<dyn ClientIo>)` similarly lets `read_file`/`write_file`/`edit_file` be delegated to the embedder's own I/O (e.g. an editor's unsaved buffers) instead of local disk — see [`ClientIo`](../src/core/client_io.rs). `edit_file` uses it for both the read and the write, since an edit is a read followed by a write. A handle from `resume_session` starts from the defaults, so set both again on it.
+`.client_io(Arc<dyn ClientIo>)` similarly lets `read_file`/`write_file`/`edit_file` be delegated to the embedder's own I/O (e.g. an editor's unsaved buffers) instead of local disk — see [`ClientIo`](../src/core/client_io.rs). `edit_file` uses it for both the read and the write, since an edit is a read followed by a write.
+
+`.interaction(Arc<dyn UserInteraction>)` is how the built-in `ask_user` tool (and any custom tool, through `turn.interaction`) asks the user questions mid-turn — see [`UserInteraction`](../src/core/interaction.rs). Without one, `ask_user` tells the model nobody can be asked and to carry on with its best judgment.
+
+```rust,no_run
+use openheim::core::interaction::{
+    QuestionAnswer, QuestionOutcome, QuestionRequest, UserInteraction,
+};
+
+struct CliQuestions;
+
+#[async_trait::async_trait]
+impl UserInteraction for CliQuestions {
+    async fn ask(&self, request: &QuestionRequest) -> QuestionOutcome {
+        let mut answers = Vec::new();
+        for question in &request.questions {
+            let labels: Vec<_> = question.options.iter().map(|o| o.label.as_str()).collect();
+            eprintln!("{} {labels:?}", question.question);
+            let mut line = String::new();
+            if std::io::stdin().read_line(&mut line).is_err() {
+                return QuestionOutcome::Dismissed;
+            }
+            // The user's own words; a picked label would go in `selected`.
+            answers.push(QuestionAnswer::new(Vec::<String>::new(), Some(line.trim().to_string())));
+        }
+        QuestionOutcome::Answered(answers)
+    }
+}
+```
+
+The questions are separate from the permission gate: `always_allowed_tools` and remembered approvals never answer them. A `delegate_task` subagent's questions go to the same `UserInteraction`. A handle from `resume_session` starts from the defaults, so set the gate, the client I/O and the interaction again on it.
 
 `session.cancel().await` cancels the turn currently in flight for that session (no-op if none is running) — call it from another task while `prompt()` is awaiting. Tool calls the model had already asked for still get a result in the history: ones that finished keep theirs, and the rest are recorded as a `Cancelled by user.` error (each with a `ToolResult` event), so the conversation can carry on with the next prompt.
 
