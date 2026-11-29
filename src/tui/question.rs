@@ -116,12 +116,16 @@ impl QuestionQueue {
     /// Drops requests nobody is waiting on any more (the turn was
     /// cancelled), resetting the progress if the one on screen was one.
     pub(crate) fn prune_stale(&mut self) {
-        let front_is_stale = self
-            .pending
-            .front()
-            .is_some_and(|request| request.respond_to.is_closed());
-        self.pending
-            .retain(|request| !request.respond_to.is_closed());
+        let mut is_front = true;
+        let mut front_is_stale = false;
+        self.pending.retain(|request| {
+            let keep = !request.respond_to.is_closed();
+            if is_front {
+                front_is_stale = !keep;
+                is_front = false;
+            }
+            keep
+        });
         if front_is_stale {
             self.reset_progress();
         }
@@ -134,6 +138,7 @@ impl QuestionQueue {
         };
         let free_text_row = question.options.len();
         self.progress.cursor = free_text_row;
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
         self.progress.text.extend(
             text.chars()
                 .map(|c| if c == '\n' || c == '\t' { ' ' } else { c })
@@ -343,5 +348,19 @@ mod tests {
         drop(rx);
         queue.prune_stale();
         assert!(queue.view().is_none());
+    }
+
+    #[test]
+    fn pasted_line_breaks_become_spaces() {
+        let (mut queue, mut rx) = queued(vec![Question::new("a?")]);
+        queue.paste("alpha\rbeta\r\ngamma\ndelta");
+        queue.handle_key(key(KeyCode::Enter));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            QuestionOutcome::Answered(vec![QuestionAnswer::new(
+                Vec::<String>::new(),
+                Some("alpha beta gamma delta".into()),
+            )])
+        );
     }
 }

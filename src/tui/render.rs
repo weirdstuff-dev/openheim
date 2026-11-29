@@ -982,6 +982,7 @@ pub(crate) fn render_question_prompt(
     let bold_white = Style::default()
         .fg(Color::White)
         .add_modifier(Modifier::BOLD);
+    let text_lines_len = text_lines.len();
     let mut lines: Vec<Line<'static>> = text_lines
         .into_iter()
         .map(|line| Line::styled(line, bold_white))
@@ -1022,11 +1023,8 @@ pub(crate) fn render_question_prompt(
     };
     let cursor = if free_text_selected { "▏" } else { "" };
     // Keep the end of a long answer in view.
-    let room = inner_w.saturating_sub(prefix.chars().count() + cursor.chars().count());
-    let typed: String = {
-        let chars: Vec<char> = view.text.chars().collect();
-        chars[chars.len().saturating_sub(room)..].iter().collect()
-    };
+    let room = inner_w.saturating_sub(prefix.width() + cursor.width());
+    let typed = tail_within(view.text, room).to_string();
     if free_text_selected {
         lines.push(highlight_row(&format!("{prefix}{typed}{cursor}"), inner_w));
     } else {
@@ -1036,7 +1034,27 @@ pub(crate) fn render_question_prompt(
         ]));
     }
 
-    f.render_widget(Paragraph::new(lines), inner);
+    // When the popup is too short for every row, scroll just enough to keep
+    // the selected row in view.
+    let active_line = text_lines_len + 1 + view.cursor.min(question.options.len());
+    let scroll = (active_line + 1).saturating_sub(inner.height as usize);
+    let scroll = u16::try_from(scroll).unwrap_or(u16::MAX);
+    f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), inner);
+}
+
+/// The longest suffix of `text` that fits in `width` terminal cells, cut at
+/// grapheme boundaries.
+fn tail_within(text: &str, width: usize) -> &str {
+    let mut used = 0;
+    let mut start = text.len();
+    for (index, grapheme) in text.grapheme_indices(true).rev() {
+        used += grapheme.width();
+        if used > width {
+            break;
+        }
+        start = index;
+    }
+    &text[start..]
 }
 
 fn word_wrap(text: &str, width: usize) -> Vec<String> {
@@ -1075,7 +1093,15 @@ fn word_wrap(text: &str, width: usize) -> Vec<String> {
 
 #[cfg(test)]
 mod input_scroll_tests {
-    use super::scroll_input_line;
+    use super::{scroll_input_line, tail_within};
+
+    #[test]
+    fn answer_tail_is_measured_in_cells() {
+        assert_eq!(tail_within("hello", 3), "llo");
+        assert_eq!(tail_within("hi", 5), "hi");
+        assert_eq!(tail_within("漢字かなx", 5), "かなx");
+        assert_eq!(tail_within("漢字x", 2), "x");
+    }
 
     #[test]
     fn ascii_fits_without_scrolling() {
