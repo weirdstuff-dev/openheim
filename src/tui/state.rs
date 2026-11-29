@@ -231,7 +231,7 @@ pub(super) enum Overlay {
         scroll: usize,
     },
     SkillsViewer {
-        items: Vec<String>,
+        items: Vec<crate::SkillInfo>,
         scroll: usize,
     },
     ThemePicker {

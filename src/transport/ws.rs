@@ -8,7 +8,7 @@
 //! | `GET /acp` | WebSocket endpoint; bare ACP JSON-RPC, no envelope or fs sidecar |
 //! | `GET /api/config` | Resolved configuration (providers, models) |
 //! | `GET /api/models` | Available providers and their model lists |
-//! | `GET /api/skills` | Installed skill names |
+//! | `GET /api/skills` | Installed skills (name and description) |
 //! | `GET /api/tools` | Registered tool definitions |
 //! | `GET /api/mcp-servers` | MCP server connection statuses |
 //! | `GET /api/sessions` | Conversation history listing |

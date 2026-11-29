@@ -8,7 +8,7 @@
 //! |-----------|----------------|
 //! | `history` | `HistoryManager` — conversation persistence (`~/.openheim/history/`) |
 //! | `lease`   | Advisory cross-process write lease per conversation |
-//! | `skills`  | `SkillsManager` — Markdown skill files (`~/.openheim/skills/`) |
+//! | `skills`  | `SkillsManager` — skill folders and files (`~/.openheim/skills/`) |
 //! | `system`  | `SystemLoader` — the `~/.openheim/system.md` identity (a default one if it's missing) |
 //! | `prompt`  | [`PromptBuilder`] — assembles the structured system message |
 //!
@@ -25,6 +25,7 @@ mod system;
 pub(crate) use history::HistoryManager;
 pub use history::{Conversation, ConversationMeta};
 pub use prompt::PromptBuilder;
+pub use skills::SkillInfo;
 pub(crate) use skills::SkillsManager;
 pub(crate) use system::{DEFAULT_SYSTEM_MD, SystemLoader};
 
@@ -37,7 +38,7 @@ use uuid::Uuid;
 pub(crate) struct MemoryContext {
     /// Persisted conversation history.
     pub history: HistoryManager,
-    /// Named skill files loaded from `~/.openheim/skills/`.
+    /// Named skills loaded from `~/.openheim/skills/`.
     pub skills: SkillsManager,
     /// System identity loaded from `~/.openheim/system.md`.
     pub system: SystemLoader,

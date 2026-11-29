@@ -148,8 +148,9 @@ impl OpenheimClient {
 
     // ── Memory ────────────────────────────────────────────────────────────────
 
-    /// Names of the skills in the data directory's `skills/`, sorted.
-    pub fn skills(&self) -> Result<Vec<String>> {
+    /// The skills in the data directory's `skills/`, sorted by name. A skill
+    /// that doesn't load (invalid frontmatter, say) is left out.
+    pub fn skills(&self) -> Result<Vec<crate::SkillInfo>> {
         self.state.memory.skills.list_skills()
     }
 

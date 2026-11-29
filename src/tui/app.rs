@@ -608,7 +608,7 @@ impl App {
                     Ok(names) if names.is_empty() => {
                         self.push(ChatItem::SystemInfo(
                             "no skills available\n\
-                             add <name>.md files to ~/.openheim/skills/"
+                             add <name>/SKILL.md folders or <name>.md files to ~/.openheim/skills/"
                                 .to_string(),
                         ));
                     }

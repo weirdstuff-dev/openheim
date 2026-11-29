@@ -716,12 +716,18 @@ fn render_rows_popup(
 pub(crate) fn render_skills_viewer(
     f: &mut Frame,
     area: Rect,
-    items: &[String],
+    items: &[crate::SkillInfo],
     scroll: usize,
     theme: Color,
 ) {
-    let max_w = items.iter().map(|s| s.chars().count()).max().unwrap_or(10);
-    let content_w = max_w + 4;
+    let name_w = items.iter().map(|s| s.name.width()).max().unwrap_or(10);
+    let desc_w = items
+        .iter()
+        .filter_map(|s| s.description.as_deref())
+        .map(|d| d.width() + 2)
+        .max()
+        .unwrap_or(0);
+    let content_w = name_w + desc_w + 4;
     let popup_w = ((content_w + 6) as u16)
         .max(36)
         .min(area.width.saturating_sub(4));
@@ -763,13 +769,22 @@ pub(crate) fn render_skills_viewer(
     let scroll = scroll.min(items.len().saturating_sub(visible_h));
     let end = (scroll + visible_h).min(items.len());
 
+    let desc_room = (inner.width as usize).saturating_sub(name_w + 6);
     let lines: Vec<Line<'static>> = items[scroll..end]
         .iter()
-        .map(|name| {
-            Line::from(vec![
+        .map(|skill| {
+            let mut spans = vec![
                 Span::raw("  "),
-                Span::styled(name.clone(), Style::default().fg(Color::White)),
-            ])
+                Span::styled(skill.name.clone(), Style::default().fg(Color::White)),
+            ];
+            if let Some(desc) = &skill.description
+                && desc_room > 0
+            {
+                let pad = name_w - skill.name.width() + 2;
+                spans.push(Span::raw(" ".repeat(pad)));
+                spans.push(Span::styled(head_within(desc, desc_room), dim));
+            }
+            Line::from(spans)
         })
         .collect();
 
@@ -1040,6 +1055,27 @@ pub(crate) fn render_question_prompt(
     let scroll = (active_line + 1).saturating_sub(inner.height as usize);
     let scroll = u16::try_from(scroll).unwrap_or(u16::MAX);
     f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), inner);
+}
+
+/// `text` cut at a grapheme boundary to fit in `width` terminal cells, ending
+/// in `…` when cut.
+fn head_within(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_string();
+    }
+    let mut used = 0;
+    let mut out = String::new();
+    for grapheme in text.graphemes(true) {
+        used += grapheme.width();
+        if used + 1 > width {
+            break;
+        }
+        out.push_str(grapheme);
+    }
+    if width > 0 {
+        out.push('…');
+    }
+    out
 }
 
 /// The longest suffix of `text` that fits in `width` terminal cells, cut at

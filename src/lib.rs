@@ -106,7 +106,7 @@ pub use core::models::{
 };
 pub use core::runtime::{AgentMode, LoadedSession, SessionSettings};
 pub use error::{Error, Result};
-pub use memory::{Conversation, ConversationMeta, PromptBuilder};
+pub use memory::{Conversation, ConversationMeta, PromptBuilder, SkillInfo};
 #[cfg(feature = "rag")]
 pub use rag::LongTermMemory;
 
