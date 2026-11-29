@@ -425,7 +425,8 @@ impl AgentState {
         session_id: &str,
         skills: Vec<String>,
     ) -> Result<Vec<String>> {
-        self.update_session_skills(session_id, |_| Ok(skills)).await
+        self.update_session_skills(session_id, |_| Ok(skills.clone()))
+            .await
     }
 
     /// Pins `name` to a live session, after the skills already pinned; see
@@ -455,38 +456,47 @@ impl AgentState {
 
     /// Sets a live session's pinned skills to what `change` makes of the
     /// current ones, validating any it adds.
+    ///
+    /// Validation reads the skills from disk without holding the session
+    /// lock, so the list is committed only if it hasn't changed meanwhile;
+    /// otherwise `change` runs again on the new list.
     async fn update_session_skills(
         &self,
         session_id: &str,
-        change: impl FnOnce(&[String]) -> Result<Vec<String>>,
+        change: impl Fn(&[String]) -> Result<Vec<String>>,
     ) -> Result<Vec<String>> {
-        let current = {
-            let sessions = self.sessions.read().await;
-            sessions
-                .get(session_id)
-                .ok_or_else(|| Error::NotFound(format!("session not found: {session_id}")))?
-                .skills
-                .clone()
-        };
-        let skills = crate::memory::dedup_skills(&change(&current)?);
-        let added: Vec<String> = skills
-            .iter()
-            .filter(|s| !current.contains(s))
-            .cloned()
-            .collect();
-        if !added.is_empty() {
-            let skills_manager = self.memory.skills.clone();
-            tokio::task::spawn_blocking(move || skills_manager.load_skills(&added))
-                .await
-                .map_err(Error::from)??;
+        let not_found = || Error::NotFound(format!("session not found: {session_id}"));
+        let mut current = self
+            .sessions
+            .read()
+            .await
+            .get(session_id)
+            .ok_or_else(not_found)?
+            .skills
+            .clone();
+        loop {
+            let skills = crate::memory::dedup_skills(&change(&current)?);
+            let added: Vec<String> = skills
+                .iter()
+                .filter(|s| !current.contains(s))
+                .cloned()
+                .collect();
+            if !added.is_empty() {
+                let skills_manager = self.memory.skills.clone();
+                tokio::task::spawn_blocking(move || skills_manager.load_skills(&added))
+                    .await
+                    .map_err(Error::from)??;
+            }
+            let mut sessions = self.sessions.write().await;
+            let s = sessions.get_mut(session_id).ok_or_else(not_found)?;
+            if s.skills != current {
+                current = s.skills.clone();
+                continue;
+            }
+            s.skills = skills.clone();
+            s.last_active = Instant::now();
+            return Ok(skills);
         }
-        let mut sessions = self.sessions.write().await;
-        let s = sessions
-            .get_mut(session_id)
-            .ok_or_else(|| Error::NotFound(format!("session not found: {session_id}")))?;
-        s.skills = skills.clone();
-        s.last_active = Instant::now();
-        Ok(skills)
     }
 
     /// Sets a live session's mode; the next turn runs under it.

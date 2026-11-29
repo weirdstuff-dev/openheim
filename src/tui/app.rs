@@ -201,7 +201,12 @@ impl App {
                 self.agent_config.effort = effort;
                 self.push(ChatItem::SystemInfo(format!("effort: {effort}")));
             }
-            AgentUpdate::Skills(skills) => self.skills = skills,
+            AgentUpdate::Skills(skills) => {
+                if let Some(Overlay::SkillsViewer { pinned, .. }) = &mut self.overlay {
+                    pinned.clone_from(&skills);
+                }
+                self.skills = skills;
+            }
             AgentUpdate::SessionList(sessions) => {
                 if sessions.is_empty() {
                     self.push(ChatItem::SystemInfo("no sessions yet".to_string()));
@@ -923,6 +928,24 @@ mod tests {
 
         assert!(in_help.contains(&":new"), "{in_help:?}");
         assert_eq!(in_help, on_welcome);
+    }
+
+    #[test]
+    fn a_pinned_skills_update_refreshes_an_open_skills_viewer() {
+        let mut app = test_app();
+        app.overlay = Some(Overlay::SkillsViewer {
+            items: vec![],
+            pinned: vec![],
+            scroll: 0,
+        });
+
+        app.handle_update(AgentUpdate::Skills(vec!["rust".into()]));
+
+        assert_eq!(app.skills, ["rust"]);
+        assert!(matches!(
+            &app.overlay,
+            Some(Overlay::SkillsViewer { pinned, .. }) if pinned == &["rust"]
+        ));
     }
 
     fn ctrl_c() -> KeyEvent {
