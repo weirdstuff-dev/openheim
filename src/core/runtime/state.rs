@@ -110,7 +110,7 @@ impl AgentState {
         // Always registered, so a skill installed while running can be
         // loaded without a restart. Before the custom tools, so one named
         // `skill` replaces it.
-        sys_executor.register(Box::new(SkillTool::new(memory.skills.clone())));
+        sys_executor.register(Box::new(SkillTool::new(memory.skills.clone(), allow_shell)));
         for tool in custom_tools {
             sys_executor.register(tool);
         }

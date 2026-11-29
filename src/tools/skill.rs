@@ -22,13 +22,27 @@ use super::capabilities::{ApprovalScope, ToolCapabilities, ToolKindHint};
 /// directory. Read-only and never needs approval.
 pub(crate) struct SkillTool {
     skills: SkillsManager,
+    /// Whether `execute_command` is registered, so a skill's scripts can run.
+    allow_shell: bool,
 }
 
 impl SkillTool {
-    pub(crate) fn new(skills: SkillsManager) -> Self {
-        Self { skills }
+    pub(crate) fn new(skills: SkillsManager, allow_shell: bool) -> Self {
+        Self {
+            skills,
+            allow_shell,
+        }
     }
 }
+
+/// How to run a skill's scripts, after its file list.
+const SCRIPTS_RUN: &str = "To run one of its scripts, call `execute_command` with the script's \
+     full path (under the skill folder above), using the interpreter it needs, e.g. \
+     `sh <path>` or `python3 <path>` (not in Plan mode, which can't run commands).";
+
+/// Why a skill's scripts can't run, after its file list.
+const SCRIPTS_UNAVAILABLE: &str = "Running commands is disabled here, so its scripts can't be \
+     run: do what you can without them, and tell the user if the task needs one.";
 
 #[derive(Deserialize)]
 struct SkillArgs {
@@ -38,8 +52,9 @@ struct SkillArgs {
 }
 
 /// The tool result for loading skill `name`: its instructions, then for a
-/// folder skill the folder's path and the files in it.
-fn render_skill(skills: &SkillsManager, name: &str) -> Result<String> {
+/// folder skill the folder's path, the files in it, and whether its scripts
+/// can run.
+fn render_skill(skills: &SkillsManager, name: &str, allow_shell: bool) -> Result<String> {
     let skill = skills.load(name)?;
     let mut out = format!(
         "Skill '{name}' loaded. Follow these instructions:\n\n{}",
@@ -59,6 +74,12 @@ fn render_skill(skills: &SkillsManager, name: &str) -> Result<String> {
             if truncated {
                 out.push_str("\n- … (more not listed)");
             }
+            out.push_str("\n\n");
+            out.push_str(if allow_shell {
+                SCRIPTS_RUN
+            } else {
+                SCRIPTS_UNAVAILABLE
+            });
         }
     }
     Ok(out)
@@ -95,11 +116,12 @@ impl ToolHandler for SkillTool {
     async fn execute(&self, args: &str, _turn: &TurnContext<'_>) -> Result<String> {
         let args: SkillArgs = parse(args)?;
         let skills = self.skills.clone();
+        let allow_shell = self.allow_shell;
         let name = args.name.into_inner();
         let path = args.path.map(NonEmptyString::into_inner);
         tokio::task::spawn_blocking(move || match path {
             Some(path) => skills.read_skill_file(&name, &path),
-            None => render_skill(&skills, &name),
+            None => render_skill(&skills, &name, allow_shell),
         })
         .await
         .map_err(Error::from)?

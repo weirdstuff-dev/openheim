@@ -312,3 +312,52 @@ async fn plan_mode_can_load_skills() {
     let turn = session.say("go").await;
     assert!(turn.ok_result().contains("REVIEW-BODY"));
 }
+
+/// A folder skill `gen` with a script that echoes its argument.
+fn script_skill(env: &Env) {
+    skill(
+        env,
+        "gen/SKILL.md",
+        "---\nname: gen\ndescription: Generates.\n---\nRun scripts/hello.sh <word>.",
+    );
+    skill(env, "gen/scripts/hello.sh", "echo \"SCRIPT-RAN-$1\"");
+}
+
+#[tokio::test]
+async fn the_model_runs_a_skill_script_by_its_full_path() {
+    let env = Env::with(Kind::OpenAi, "allow_shell = true").await;
+    script_skill(&env);
+    let script = env
+        .data()
+        .join("skills/gen/scripts/hello.sh")
+        .canonicalize()
+        .unwrap();
+    env.script([
+        tool("skill", json!({"name": "gen"})),
+        tool(
+            "execute_command",
+            json!({"command": format!("sh {} ok", script.display())}),
+        ),
+        text("done"),
+    ]);
+    let results = env.session().await.say("go").await.results();
+    assert_eq!(results.len(), 2, "{results:?}");
+    let (_, loaded, _) = &results[0];
+    assert!(
+        loaded.contains("- scripts/hello.sh") && loaded.contains("`execute_command`"),
+        "{loaded}"
+    );
+    let (_, ran, is_error) = &results[1];
+    assert!(!is_error && ran.contains("SCRIPT-RAN-ok"), "{ran}");
+}
+
+#[tokio::test]
+async fn without_a_shell_the_skill_says_its_scripts_cannot_run() {
+    let env = Env::new().await;
+    script_skill(&env);
+    let loaded = env.ok("skill", json!({"name": "gen"})).await;
+    assert!(
+        loaded.contains("Running commands is disabled") && !loaded.contains("`execute_command`"),
+        "{loaded}"
+    );
+}
