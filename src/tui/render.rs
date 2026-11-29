@@ -225,7 +225,9 @@ pub(crate) const WELCOME_COMMANDS: &[(&str, &str)] = &[
     (":mode <name>", "switch mode (execute, plan)"),
     (":effort", "current effort level"),
     (":effort <level>", "set effort (default, low, medium, high)"),
-    (":skills", "available skills"),
+    (":skills", "available skills (● pinned)"),
+    (":skill add <name>", "pin a skill to this session"),
+    (":skill rm <name>", "unpin a skill"),
     (":mcp", "MCP servers"),
     (":theme", "change accent color"),
     (":theme <name>", "apply color directly"),
@@ -717,9 +719,11 @@ pub(crate) fn render_skills_viewer(
     f: &mut Frame,
     area: Rect,
     items: &[crate::SkillInfo],
+    pinned: &[String],
     scroll: usize,
     theme: Color,
 ) {
+    const HINT: &str = " ● pinned · :skill add|rm <name> · ↑/↓  esc ";
     let name_w = items.iter().map(|s| s.name.width()).max().unwrap_or(10);
     let desc_w = items
         .iter()
@@ -728,9 +732,7 @@ pub(crate) fn render_skills_viewer(
         .max()
         .unwrap_or(0);
     let content_w = name_w + desc_w + 4;
-    let popup_w = ((content_w + 6) as u16)
-        .max(36)
-        .min(area.width.saturating_sub(4));
+    let popup_w = ((content_w + 6).max(HINT.width() + 4) as u16).min(area.width.saturating_sub(4));
     let popup_h = ((items.len() + 4) as u16)
         .max(6)
         .min(area.height.saturating_sub(4));
@@ -749,13 +751,7 @@ pub(crate) fn render_skills_viewer(
             ))
             .centered(),
         )
-        .title_bottom(
-            Line::from(Span::styled(
-                " activate: openheim --skills <name>,... · ↑/↓  esc ",
-                dim,
-            ))
-            .centered(),
-        )
+        .title_bottom(Line::from(Span::styled(HINT, dim)).centered())
         .borders(Borders::ALL)
         .border_style(dim);
 
@@ -773,8 +769,13 @@ pub(crate) fn render_skills_viewer(
     let lines: Vec<Line<'static>> = items[scroll..end]
         .iter()
         .map(|skill| {
+            let marker = if pinned.contains(&skill.name) {
+                Span::styled("● ", Style::default().fg(theme))
+            } else {
+                Span::raw("  ")
+            };
             let mut spans = vec![
-                Span::raw("  "),
+                marker,
                 Span::styled(skill.name.clone(), Style::default().fg(Color::White)),
             ];
             if let Some(desc) = &skill.description

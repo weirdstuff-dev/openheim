@@ -146,6 +146,16 @@ impl OpenheimClient {
         self.state.set_session_effort(session_id, effort).await
     }
 
+    /// Replaces a live session's pinned skills; the same as
+    /// [`SessionHandle::set_skills`], for callers that hold only the id.
+    pub async fn set_session_skills(
+        &self,
+        session_id: &str,
+        skills: Vec<String>,
+    ) -> Result<Vec<String>> {
+        self.state.set_session_skills(session_id, skills).await
+    }
+
     // ── Memory ────────────────────────────────────────────────────────────────
 
     /// The skills in the data directory's `skills/`, sorted by name. A skill
@@ -384,7 +394,8 @@ impl SessionHandle {
         self.state.switch_model(&self.id, provider, model).await
     }
 
-    /// The provider, model, mode and effort level this session runs on.
+    /// The provider, model, mode, effort level and pinned skills this
+    /// session runs on.
     pub async fn settings(&self) -> Result<SessionSettings> {
         self.state.session_settings(&self.id).await
     }
@@ -398,6 +409,28 @@ impl SessionHandle {
     /// it, and it stays through later [`Self::switch_model`] calls.
     pub async fn set_effort(&self, effort: Effort) -> Result<()> {
         self.state.set_session_effort(&self.id, effort).await
+    }
+
+    /// Replaces the skills pinned to this session (their instructions are in
+    /// every turn's system prompt) and returns the new list, deduplicated.
+    /// The next prompt uses them and saves them with the conversation.
+    ///
+    /// Fails if a skill that isn't already pinned doesn't exist. Default
+    /// skills are pinned like any other, so this can unpin them too.
+    pub async fn set_skills(&self, skills: Vec<String>) -> Result<Vec<String>> {
+        self.state.set_session_skills(&self.id, skills).await
+    }
+
+    /// Pins skill `name` to this session, after those already pinned, and
+    /// returns the new list; see [`Self::set_skills`].
+    pub async fn add_skill(&self, name: &str) -> Result<Vec<String>> {
+        self.state.add_session_skill(&self.id, name).await
+    }
+
+    /// Unpins skill `name` from this session and returns the new list; fails
+    /// if it isn't pinned. See [`Self::set_skills`].
+    pub async fn remove_skill(&self, name: &str) -> Result<Vec<String>> {
+        self.state.remove_session_skill(&self.id, name).await
     }
 }
 

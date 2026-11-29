@@ -1,8 +1,163 @@
-//! On-demand skills: the catalog in the system prompt and the `skill` tool.
+//! Skills a session pins and changes mid-session, and on-demand skills: the
+//! catalog in the system prompt and the `skill` tool.
 
 use serde_json::json;
 
+use crate::common::bin::Acp;
 use crate::common::{Env, Kind, text, tool};
+
+/// A default skill `base`, and `extra` and `plain` to pin.
+async fn pinning_env() -> Env {
+    let env = Env::with(Kind::OpenAi, "default_skills = [\"base\"]").await;
+    skill(
+        &env,
+        "base/SKILL.md",
+        "---\nname: base\ndescription: BASE-DESC\n---\nBASE-BODY",
+    );
+    skill(
+        &env,
+        "extra.md",
+        "---\ndescription: EXTRA-DESC\n---\nEXTRA-BODY",
+    );
+    skill(&env, "plain.md", "PLAIN-BODY");
+    env
+}
+
+/// The system message of the last request.
+fn last_system(env: &Env) -> String {
+    env.llm.last()["messages"][0]["content"].to_string()
+}
+
+#[tokio::test]
+async fn pinned_skills_change_mid_session_and_are_saved() {
+    let env = pinning_env().await;
+    env.script([text("a"), text("b"), text("c")]);
+    let client = env.client().await;
+    let session = client
+        .new_session()
+        .skills(vec!["plain".into()])
+        .cwd(&env.work)
+        .start()
+        .await
+        .unwrap();
+    let pinned = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        session.settings().await.unwrap().skills,
+        pinned(&["base", "plain"])
+    );
+
+    // Unpinning a default before the first turn sticks.
+    assert_eq!(
+        session.remove_skill("base").await.unwrap(),
+        pinned(&["plain"])
+    );
+    assert!(session.remove_skill("base").await.is_err());
+    assert!(session.add_skill("missing").await.is_err());
+    assert!(session.set_skills(vec!["../plain".into()]).await.is_err());
+    assert_eq!(
+        session.add_skill("extra").await.unwrap(),
+        pinned(&["plain", "extra"])
+    );
+    assert_eq!(
+        session.add_skill("extra").await.unwrap(),
+        pinned(&["plain", "extra"])
+    );
+
+    session.prompt("one", |_| {}).await.unwrap();
+    let system = last_system(&env);
+    assert!(
+        system.contains("PLAIN-BODY")
+            && system.contains("EXTRA-BODY")
+            && !system.contains("BASE-BODY")
+            && system.contains("- base: BASE-DESC")
+            && !system.contains("EXTRA-DESC"),
+        "{system}"
+    );
+
+    assert_eq!(
+        session.remove_skill("plain").await.unwrap(),
+        pinned(&["extra"])
+    );
+    session.prompt("two", |_| {}).await.unwrap();
+    assert!(!last_system(&env).contains("PLAIN-BODY"));
+
+    // The list is saved with each turn, so a resume picks it up.
+    let other = env.client().await;
+    let (resumed, _) = other
+        .resume_session(session.id(), env.work.clone())
+        .await
+        .unwrap();
+    assert_eq!(resumed.settings().await.unwrap().skills, pinned(&["extra"]));
+    resumed.prompt("three", |_| {}).await.unwrap();
+    let system = last_system(&env);
+    assert!(
+        system.contains("EXTRA-BODY") && !system.contains("BASE-BODY"),
+        "{system}"
+    );
+
+    // A pinned skill deleted since doesn't block other changes.
+    std::fs::remove_file(env.data().join("skills/extra.md")).unwrap();
+    assert_eq!(
+        resumed.add_skill("plain").await.unwrap(),
+        pinned(&["extra", "plain"])
+    );
+}
+
+#[tokio::test]
+async fn acp_clients_see_and_set_pinned_skills() {
+    let env = pinning_env().await;
+    env.script([text("a")]);
+    let mut acp = Acp::stdio(&env).await;
+    let created = acp
+        .call(
+            "session/new",
+            json!({"cwd": env.work, "mcpServers": [], "_meta": {"skills": ["plain"]}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created["_meta"]["skills"], json!(["base", "plain"]));
+    let id = created["sessionId"].as_str().unwrap().to_string();
+
+    let set = |skills: serde_json::Value| json!({"sessionId": id, "skills": skills});
+    assert_eq!(
+        acp.call("_openheim/set_skills", set(json!(["extra", "extra"])))
+            .await
+            .unwrap(),
+        json!({"skills": ["extra"]})
+    );
+    assert!(
+        acp.call("_openheim/set_skills", set(json!(["missing"])))
+            .await
+            .is_err()
+    );
+    assert!(
+        acp.call(
+            "_openheim/set_skills",
+            json!({"sessionId": "00000000-0000-0000-0000-000000000000", "skills": []}),
+        )
+        .await
+        .is_err()
+    );
+
+    acp.prompt(&id, "go").await;
+    let system = last_system(&env);
+    assert!(
+        system.contains("EXTRA-BODY")
+            && !system.contains("PLAIN-BODY")
+            && !system.contains("BASE-BODY"),
+        "{system}"
+    );
+
+    let mut fresh = Acp::stdio(&env).await;
+    let loaded = fresh
+        .call(
+            "session/load",
+            json!({"sessionId": id, "cwd": env.work, "mcpServers": []}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(loaded["_meta"]["skills"], json!(["extra"]));
+}
 
 /// Writes `body` to `rel` under the data directory's `skills/`.
 fn skill(env: &Env, rel: &str, body: &str) {

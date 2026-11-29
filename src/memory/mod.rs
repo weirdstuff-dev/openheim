@@ -49,7 +49,8 @@ pub(crate) struct MemoryContext {
 impl MemoryContext {
     /// Initialise history, skills, and system identity under `data_dir`.
     ///
-    /// `default_skills` are merged with any per-session skills on each new conversation.
+    /// `default_skills` start every new session's pinned skills (see
+    /// [`Self::session_skills`]).
     pub fn new(default_skills: Vec<String>, data_dir: &Path) -> Result<Self> {
         let history_dir = data_dir.join("history");
         let skills_dir = data_dir.join("skills");
@@ -85,20 +86,20 @@ impl MemoryContext {
     /// with the system identity, the requested skills that load (a missing
     /// one is logged and left out), and the catalog of the other skills.
     ///
-    /// A new conversation saves `default_skills` followed by `skill_names`
-    /// (deduplicated); an existing one keeps the list it was saved with.
+    /// `pinned` is the session's whole pinned-skill list (see
+    /// [`Self::session_skills`]); it replaces the one the conversation was
+    /// saved with.
     pub fn prepare(
         &self,
         chat_id: Option<Uuid>,
-        skill_names: &[String],
+        pinned: &[String],
         model: Option<String>,
         provider: Option<String>,
     ) -> Result<(Conversation, PromptBuilder)> {
-        let merged_skills = merge_skills(&self.default_skills, skill_names);
-
-        let conversation =
+        let mut conversation =
             self.history
-                .resolve_conversation(chat_id, model, provider, merged_skills)?;
+                .resolve_conversation(chat_id, model, provider, pinned.to_vec())?;
+        conversation.meta.skills = pinned.to_vec();
 
         let mut builder = PromptBuilder::new();
 
@@ -128,18 +129,23 @@ impl MemoryContext {
 
         Ok((conversation, builder))
     }
+
+    /// A new session's pinned skills: `default_skills` followed by
+    /// `requested`, deduplicated.
+    pub fn session_skills(&self, requested: &[String]) -> Vec<String> {
+        dedup_skills(self.default_skills.iter().chain(requested))
+    }
 }
 
-/// Merge `defaults` with `session` skills, preserving order and deduplicating.
-/// Defaults come first; session skills are appended only if not already present.
-fn merge_skills(defaults: &[String], session: &[String]) -> Vec<String> {
-    let mut merged = Vec::new();
-    for s in defaults.iter().chain(session.iter()) {
-        if !merged.contains(s) {
-            merged.push(s.clone());
+/// `skills` in order, each name kept only the first time it appears.
+pub(crate) fn dedup_skills<'a>(skills: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in skills {
+        if !out.contains(s) {
+            out.push(s.clone());
         }
     }
-    merged
+    out
 }
 
 #[cfg(test)]

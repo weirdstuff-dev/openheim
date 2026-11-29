@@ -33,6 +33,7 @@ use super::{
     convert::convert_prompt_blocks,
     interaction::AcpInteraction,
     permission::AcpPermissionGate,
+    skills::{SetSkillsRequest, SetSkillsResponse, skills_meta},
     util::{
         EFFORT_CONFIG_ID, MODEL_CONFIG_ID, conversation_metas_to_session_info, map_stop_reason,
         parse_model_option_id, replay_history_messages, session_config_options, session_mode_state,
@@ -61,6 +62,7 @@ pub(crate) async fn serve_state(
     let state_load = state.clone();
     let state_set_config = state.clone();
     let state_set_mode = state.clone();
+    let state_set_skills = state.clone();
     let state_cancel = state.clone();
 
     // Client capabilities are per connection, learned at `initialize`.
@@ -147,7 +149,8 @@ pub(crate) async fn serve_state(
                                 &settings.model,
                                 settings.effort,
                             ))
-                            .modes(session_mode_state(settings.mode)),
+                            .modes(session_mode_state(settings.mode))
+                            .meta(skills_meta(settings.skills)),
                     ),
                     Err(e) => responder.respond_with_error(to_acp_error(&e)),
                 }
@@ -270,6 +273,13 @@ pub(crate) async fn serve_state(
                                 ));
                             },
                         );
+                        // The live list: a session that was already live
+                        // keeps its own.
+                        let skills = state_load
+                            .session_settings(&session_id_str)
+                            .await
+                            .map(|s| s.skills)
+                            .unwrap_or_default();
                         responder.respond(
                             LoadSessionResponse::new()
                                 .config_options(session_config_options(
@@ -278,7 +288,8 @@ pub(crate) async fn serve_state(
                                     &loaded.model,
                                     loaded.effort,
                                 ))
-                                .modes(session_mode_state(loaded.mode)),
+                                .modes(session_mode_state(loaded.mode))
+                                .meta(skills_meta(skills)),
                         )
                     }
                     Err(e) => responder.respond_with_error(to_acp_error(&e)),
@@ -348,6 +359,18 @@ pub(crate) async fn serve_state(
                 };
                 match set.await {
                     Ok(()) => responder.respond(SetSessionModeResponse::new()),
+                    Err(e) => responder.respond_with_error(to_acp_error(&e)),
+                }
+            },
+            on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |req: SetSkillsRequest, responder, _cx: ConnectionTo<Client>| {
+                match state_set_skills
+                    .set_session_skills(&req.session_id, req.skills)
+                    .await
+                {
+                    Ok(skills) => responder.respond(SetSkillsResponse { skills }),
                     Err(e) => responder.respond_with_error(to_acp_error(&e)),
                 }
             },
