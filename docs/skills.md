@@ -3,7 +3,7 @@
 This document covers two related concepts:
 
 - **System identity** (`~/.openheim/system.md`) — the agent's base character, loaded on every session.
-- **Skills** (`~/.openheim/skills/*.md`) — domain-specific instructions injected on demand.
+- **Skills** (`~/.openheim/skills/`) — domain-specific instructions injected on demand.
 
 ---
 
@@ -25,20 +25,45 @@ The identity is placed at the top of the system message, before any skills.
 
 ## Skills
 
-Skills are Markdown files that inject domain-specific instructions into the system prompt. They let you shape the agent's behaviour — tone, domain expertise, constraints, output format — without touching code or configuration.
+Skills inject domain-specific instructions into the system prompt. They let you shape the agent's behaviour — tone, domain expertise, constraints, output format — without touching code or configuration.
 
 ### Where skills live
 
-Skills are stored as `.md` files in `~/.openheim/skills/`:
+Skills are stored in `~/.openheim/skills/`, either as a folder or as a single file:
 
 ```
 ~/.openheim/skills/
+├── pdf-forms/
+│   ├── SKILL.md          # frontmatter + instructions
+│   ├── reference.md      # any other files the skill needs
+│   └── scripts/fill.py
 ├── rust.md
-├── tdd.md
 └── concise.md
 ```
 
-The filename (without extension) is the skill name. Names are case-sensitive and must not contain spaces — use hyphens or underscores instead. Names must also be a single path component: `/`, `\`, and `..` are rejected, and a skill file must resolve inside the skills directory (a symlink pointing elsewhere is refused). Skill names come from config, the CLI, and remote ACP clients, so they are validated as untrusted input.
+- **Folder skill** — `<name>/SKILL.md`, the [Agent Skills](https://agentskills.io) format, so skills written for other agents work unchanged. Other files in the folder are left alone.
+- **Single-file skill** — `<name>.md`.
+
+The folder name, or the file name without `.md`, is the skill name. A name can't be both a folder and a file: such a skill doesn't load and isn't listed. Names are case-sensitive and must not contain spaces — use hyphens or underscores instead. Names must also be a single path component: `/`, `\`, and `..` are rejected, and a skill must resolve inside the skills directory (a symlink pointing elsewhere is refused). Skill names come from config, the CLI, and remote ACP clients, so they are validated as untrusted input.
+
+### Frontmatter
+
+A skill may start with a YAML block between `---` lines:
+
+```markdown
+---
+name: pdf-forms
+description: Fills in PDF forms. Use when the user asks to complete a PDF form.
+---
+To fill a form, …
+```
+
+| Field | Folder skill | Single-file skill |
+|---|---|---|
+| `name` | Required; must match the folder name | Optional; must match the file name if set |
+| `description` | Required | Optional |
+
+Other fields (`license`, `metadata`, …) are ignored. The frontmatter is not sent to the model; only the instructions after it are. A skill whose frontmatter is invalid or misses a required field doesn't load, and is left out of the listing with a warning in the log.
 
 ---
 
@@ -74,9 +99,9 @@ The system message is reconstructed on every LLM call in the session, so it is a
 
 ---
 
-## Writing a skill file
+## Writing a skill
 
-A skill file is plain Markdown. Write it as instructions to the model — directive sentences work better than descriptive ones.
+A skill's instructions are plain Markdown. Write it as instructions to the model — directive sentences work better than descriptive ones.
 
 **Good:**
 ```markdown
@@ -146,15 +171,16 @@ Skills are persisted in the conversation metadata (`ConversationMeta.skills`), s
 ```bash
 # API (REST when running openheim serve)
 curl http://localhost:1217/api/skills
-# → ["concise","rust","tdd"]
+# → [{"name":"concise","description":null},{"name":"pdf-forms","description":"Fills in PDF forms. …"}]
 ```
 
-Via the Rust library:
+Via the Rust library, as `SkillInfo { name, description }`:
 
 ```rust
 let skills = client.skills()?;
-// → ["concise", "rust", "tdd"]
 ```
+
+In the TUI, `:skills` lists them with their descriptions.
 
 ---
 

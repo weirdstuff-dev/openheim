@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `ask_user` tool: the model can ask the user 1 to 4 questions.
 - `UserInteraction`: lets tools ask the user questions mid-turn.
 - `ApprovalScope::NotRequired`: tools that skip the permission gate.
+- Folder skills (`<name>/SKILL.md`) and YAML frontmatter in skills.
+
+### Changed
+
+- **Breaking:** `client.skills()`, `GET /api/skills` and the ACP `initialize` `_meta.skills` return `{ name, description }`.
 
 ## [0.19.0] - 2026-11-17
 

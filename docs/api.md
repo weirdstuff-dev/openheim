@@ -142,12 +142,15 @@ Returns available models grouped by provider.
 
 ### 2.3 `GET /api/skills`
 
-Returns a sorted list of installed skill names (loaded from `~/.openheim/skills/*.md`).
+Returns the installed skills (`~/.openheim/skills/<name>/SKILL.md` folders and `<name>.md` files), sorted by name. `description` comes from the skill's frontmatter and is `null` for a single-file skill without one. A skill that doesn't load (invalid frontmatter, say) is left out. See [skills.md](skills.md).
 
 **Response `200`:**
 
 ```json
-["debugging", "rust", "vue"]
+[
+  { "name": "debugging", "description": "Systematic debugging steps. Use when a test fails." },
+  { "name": "rust", "description": null }
+]
 ```
 
 ---
@@ -765,7 +768,10 @@ Handshake to negotiate capabilities. Must be called before creating sessions.
             "tool_count": 3
           }
         ],
-        "skills": ["debugging", "rust"],
+        "skills": [
+          { "name": "debugging", "description": "Systematic debugging steps. Use when a test fails." },
+          { "name": "rust", "description": null }
+        ],
         "tools": [
           {
             "type": "function",
@@ -1748,7 +1754,11 @@ interface ModelsInfo {
 }
 
 // GET /api/skills
-type SkillsResponse = string[];
+interface SkillInfo {
+  name: string;
+  description: string | null;  // always set for a <name>/SKILL.md folder skill
+}
+type SkillsResponse = SkillInfo[];
 
 interface FunctionDefinition {
   name: string;
@@ -1914,7 +1924,7 @@ interface InitializeResponse {
   _meta?: {
     models?: ModelsInfo;
     mcp_servers?: McpServerStatus[];
-    skills?: string[];
+    skills?: SkillInfo[];
     tools?: Tool[];
   };
 }
@@ -2242,7 +2252,7 @@ Except for `session_busy` / `session_locked` / `http_error`, `data` is a human-r
 |---|---|---|---|
 | `GET` | `/api/config` | `AppConfig` (sanitized) | Server configuration |
 | `GET` | `/api/models` | `ModelsInfo` | Available models by provider |
-| `GET` | `/api/skills` | `string[]` | Installed skill names |
+| `GET` | `/api/skills` | `SkillInfo[]` | Installed skills |
 | `GET` | `/api/tools` | `Tool[]` | All tool definitions |
 | `GET` | `/api/mcp-servers` | `McpServerStatus[]` | MCP server statuses |
 | `GET` | `/api/sessions` | `ConversationMeta[]` | All persisted sessions, newest-first |

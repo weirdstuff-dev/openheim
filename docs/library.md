@@ -240,7 +240,7 @@ Sessions are the unit of conversation. Each session has its own message history,
 let session = client
     .new_session()
     .model("gpt-4o")                          // optional — overrides the config default
-    .skills(vec!["rust".into(), "tdd".into()]) // optional — names of ~/.openheim/skills/*.md
+    .skills(vec!["rust".into(), "tdd".into()]) // optional — names of skills in ~/.openheim/skills/
     .cwd("/my/workspace")                      // optional — tools' working directory, inside work_dir
     .start()
     .await?;
@@ -544,11 +544,12 @@ A turn running on the session is cancelled first, and the delete waits up to 10 
 
 ## Skills
 
-`client.skills()` lists the skills in the data directory's `skills/`, sorted. Each is a Markdown file, `skills/<name>.md`, so read or edit its content there directly.
+`client.skills()` lists the skills in the data directory's `skills/` as `SkillInfo { name, description }`, sorted by name. A skill is a folder, `skills/<name>/SKILL.md`, or a single file, `skills/<name>.md`, so read or edit its content there directly. See [skills.md](skills.md) for the format.
 
 ```rust
-let skills = client.skills()?;
-// → ["debugging", "rust", "tdd"]
+for skill in client.skills()? {
+    println!("{}: {}", skill.name, skill.description.as_deref().unwrap_or("-"));
+}
 ```
 
 History is reached through the session methods above (`list_sessions`, `get_session`, `resume_session`, `delete_session`).

@@ -62,7 +62,7 @@ src/
 │   ├── mod.rs          MemoryContext — history + skills + system identity
 │   ├── history.rs      HistoryManager — conversation persistence
 │   ├── lease.rs        Advisory cross-process write lease per conversation
-│   ├── skills.rs       SkillsManager — Markdown skill files
+│   ├── skills.rs       SkillsManager — skill folders and files, frontmatter
 │   ├── system.rs       SystemLoader — reads ~/.openheim/system.md
 │   └── prompt.rs       PromptBuilder — assembles structured system message
 │
@@ -231,12 +231,13 @@ All persistence lives under `~/.openheim/` by default, where `~` is the home dir
 │   ├── {uuid}.jsonl         Conversation messages (appended one per line)
 │   └── …
 ├── skills/
-│   ├── rust.md              Named skill files (Markdown)
+│   ├── review/SKILL.md      Folder skill (frontmatter + instructions, other files beside it)
+│   ├── rust.md              Single-file skill (Markdown)
 │   └── …
 └── memory.db                Long-term memory notes, FTS5 index, and (optionally) sqlite-vec vectors
 ```
 
-`SystemLoader` reads `system.md` on every `prepare()` call; a missing file means the default identity, the same text `openheim init` writes. `HistoryManager` reads and writes each conversation's metadata (`.json`) and message log (`.jsonl`) — see `src/memory/history.rs`'s doc comment for why they're split. `SkillsManager` reads `.md` files from the skills directory. Both history and skills paths are configurable at construction time, which is how the test suite uses temporary directories.
+`SystemLoader` reads `system.md` on every `prepare()` call; a missing file means the default identity, the same text `openheim init` writes. `HistoryManager` reads and writes each conversation's metadata (`.json`) and message log (`.jsonl`) — see `src/memory/history.rs`'s doc comment for why they're split. `SkillsManager` reads `<name>/SKILL.md` folders and `<name>.md` files from the skills directory and strips their YAML frontmatter. Both history and skills paths are configurable at construction time, which is how the test suite uses temporary directories.
 
 ### Long-term memory
 
