@@ -437,6 +437,8 @@ impl UserInteraction for CliQuestions {
 }
 ```
 
+The example reads stdin synchronously for brevity. While `read_line` blocks, nothing else on that task runs, so cancelling the turn cannot interrupt a pending question; a real embedder should read its input without blocking (for example on a separate thread, awaited through a channel).
+
 The questions are separate from the permission gate: `always_allowed_tools` and remembered approvals never answer them. A `delegate_task` subagent's questions go to the same `UserInteraction`. A handle from `resume_session` starts from the defaults, so set the gate, the client I/O and the interaction again on it.
 
 `session.cancel().await` cancels the turn currently in flight for that session (no-op if none is running) — call it from another task while `prompt()` is awaiting. Tool calls the model had already asked for still get a result in the history: ones that finished keep theirs, and the rest are recorded as a `Cancelled by user.` error (each with a `ToolResult` event), so the conversation can carry on with the next prompt.
