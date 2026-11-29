@@ -65,11 +65,29 @@ To fill a form, …
 
 Other fields (`license`, `metadata`, …) are ignored. The frontmatter is not sent to the model; only the instructions after it are. A skill whose frontmatter is invalid or misses a required field doesn't load, and is left out of the listing with a warning in the log.
 
+The `description` is what the model reads to decide when to load a skill on demand, so say what the skill does and when to use it.
+
+---
+
+## Pinned and on-demand skills
+
+A skill reaches the model in one of two ways:
+
+- **Pinned** — the skills a session is started with ([`default_skills` and per-session skills](#enabling-skills)). Their full instructions are in the system message on every call.
+- **On demand** — every other installed skill with a `description`. The system message lists only its name and description; when a task matches, the model calls the `skill` tool to load the instructions. A single-file skill without a description can be pinned but isn't offered on demand.
+
+The `skill` tool takes a skill `name` and an optional `path`:
+
+- Without `path` it returns the skill's instructions. For a folder skill it also returns the folder's absolute path and the files in it (hidden files are skipped; up to 4 levels deep and 200 files).
+- With `path` it returns that file from the skill's folder, as text (up to 256 KiB). The path must be relative to the folder, without `..`, and must resolve inside it, so a symlink pointing out of the folder is refused.
+
+Skill files are read from the skills directory, not through the work directory sandbox, so the `skill` tool works wherever the session's `work_dir` is. It is read-only, never asks for approval, and is available in Plan mode. The catalog is rebuilt on every call, so a skill installed mid-session is offered from the next turn. A skill the model loaded stays in the conversation as a tool result.
+
 ---
 
 ## How the system message is assembled
 
-When a session has an identity and skills, the LLM receives a single system message structured like this:
+When a session has an identity, pinned skills, or skills to offer on demand, the LLM receives a single system message structured like this:
 
 ```
 You are a general purpose multiprovider LLM agent.
@@ -93,6 +111,12 @@ These are the skills you have mastered:
 ### tdd
 
 <tdd.md content>
+
+---
+
+These skills are available but not loaded. When a task matches a skill's description, call the `skill` tool with its name to load its instructions, then follow them:
+
+- pdf-forms: Fills in PDF forms. Use when the user asks to complete a PDF form.
 ```
 
 The system message is reconstructed on every LLM call in the session, so it is always present regardless of how long the conversation runs.
@@ -128,6 +152,8 @@ This skill is about systems programming. The assistant knows Rust and C.
 ---
 
 ## Enabling skills
+
+These pin skills to a session. Skills you don't pin are still offered [on demand](#pinned-and-on-demand-skills).
 
 ### Default skills (loaded every session)
 

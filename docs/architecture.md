@@ -87,6 +87,7 @@ src/
 │   ├── list_dir.rs     Immediate directory contents
 │   ├── search.rs       Regex search across files, ripgrep-style (ripgrep's own crates)
 │   ├── web_fetch.rs    Fetch a public http(s) URL as text (SSRF-guarded)
+│   ├── skill.rs        Load a skill's instructions or one of its files on demand
 │   ├── scoped_executor.rs     ScopedExecutor — tool-name allowlist wrapper
 │   └── delegate.rs            DelegateTool — delegate_task tool (subagents)
 │
@@ -148,8 +149,9 @@ User / Client
 │  1. Load conversation from disk (history)   │
 │  2. Load ~/.openheim/system.md (identity)   │
 │  3. Merge default_skills + session skills   │
-│  4. Load skill files by name                │
-│  5. Build PromptBuilder (system message)    │
+│  4. Load pinned skills by name              │
+│  5. List the other skills (catalog)         │
+│  6. Build PromptBuilder (system message)    │
 │                                             │
 │  Returns: (Conversation, PromptBuilder)     │
 └────────────────────┬────────────────────────┘
@@ -201,6 +203,7 @@ User / Client
                       │    edit_memory       │
                       │    forget            │
                       │    delegate_task     │
+                      │    skill             │
                       │  MCP tools:          │
                       │    {server}__{tool}  │
                       │    (via rmcp)        │

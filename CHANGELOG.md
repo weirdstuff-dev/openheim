@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `UserInteraction`: lets tools ask the user questions mid-turn.
 - `ApprovalScope::NotRequired`: tools that skip the permission gate.
 - Folder skills (`<name>/SKILL.md`) and YAML frontmatter in skills.
+- `skill` tool and a catalog of unpinned skills: the model loads skills on demand.
 
 ### Changed
 

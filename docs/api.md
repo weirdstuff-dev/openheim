@@ -1262,8 +1262,8 @@ Each session has a **mode** and an **effort level**, set independently of each o
 
 | Mode | Tools offered |
 |---|---|
-| `execute` (default) | Every tool, each call through the permission prompt (except `ask_user`, which never needs approval) |
-| `plan` | Only read-only tools (`ask_user`, `read_file`, `list_dir`, `search`, `web_fetch`, `search_memory`, and custom tools that declare `read_only`) |
+| `execute` (default) | Every tool, each call through the permission prompt (except `ask_user` and `skill`, which never need approval) |
+| `plan` | Only read-only tools (`ask_user`, `skill`, `read_file`, `list_dir`, `search`, `web_fetch`, `search_memory`, and custom tools that declare `read_only`) |
 
 | Effort level | What is sent to the provider |
 |---|---|
