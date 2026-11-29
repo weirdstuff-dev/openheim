@@ -86,7 +86,7 @@ pub trait PermissionGate: Send + Sync {
 /// `git status && rm -rf ~`. Arguments that aren't JSON are keyed raw.
 pub(crate) fn approval_key(scope: ApprovalScope, tool_name: &str, arguments: &str) -> String {
     match scope {
-        ApprovalScope::ToolName => tool_name.to_string(),
+        ApprovalScope::ToolName | ApprovalScope::NotRequired => tool_name.to_string(),
         ApprovalScope::ExactArguments => {
             match serde_json::from_str::<serde_json::Value>(arguments) {
                 Ok(value) => format!("{tool_name}:{}", sorted_keys(value)),

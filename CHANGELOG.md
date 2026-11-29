@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `ask_user` tool: the model can ask the user 1 to 4 questions.
+- `UserInteraction`: lets tools ask the user questions mid-turn.
+- `ApprovalScope::NotRequired`: tools that skip the permission gate.
+
 ## [0.19.0] - 2026-11-17
 
 ### Added

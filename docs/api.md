@@ -1256,8 +1256,8 @@ Each session has a **mode** and an **effort level**, set independently of each o
 
 | Mode | Tools offered |
 |---|---|
-| `execute` (default) | Every tool, each call through the permission prompt |
-| `plan` | Only read-only tools (`read_file`, `list_dir`, `search`, `web_fetch`, `search_memory`, and custom tools that declare `read_only`) |
+| `execute` (default) | Every tool, each call through the permission prompt (except `ask_user`, which never needs approval) |
+| `plan` | Only read-only tools (`ask_user`, `read_file`, `list_dir`, `search`, `web_fetch`, `search_memory`, and custom tools that declare `read_only`) |
 
 | Effort level | What is sent to the provider |
 |---|---|
@@ -1298,6 +1298,46 @@ A session starts in `execute` mode at its provider's `effort` setting (see [conf
 Each `model` option's value is `provider/model`, so a model configured under two providers appears once per provider and either can be picked; its `name` is the model and its `description` the provider. Setting the model also accepts a bare model name, which resolves to the first provider (alphabetically) that lists it. A value that is also a `provider/model` id for a configured provider is read as that id: with provider `anthropic` listing `claude` and provider `router` listing `anthropic/claude`, `anthropic/claude` selects `anthropic`, and `router`'s model is selected with `router/anthropic/claude`.
 
 The `session/set_config_option` response's `configOptions` holds both selectors at their new values; switching the model can change the effort level too, when the session never set one. An unknown mode, config option or value is an `-32602` error.
+
+#### 3.2.8 Questions to the User (`_openheim/ask_user`)
+
+The built-in `ask_user` tool lets the model ask the user 1 to 4 questions mid-turn and get the answers back as the tool's result. Over ACP it becomes an `_openheim/ask_user` request from the agent to the client, sent only to clients that opt in at `initialize`:
+
+```json
+{ "clientCapabilities": { "_meta": { "openheim": { "askUser": true } } } }
+```
+
+With any other client the tool tells the model it can't ask the user here, and no request is sent.
+
+**Request (Server → Client):**
+
+```json
+{ "jsonrpc": "2.0", "id": 12, "method": "_openheim/ask_user",
+  "params": {
+    "sessionId": "550e8400-…",
+    "questions": [
+      { "question": "Which database?",
+        "options": [{ "label": "Postgres" }, { "label": "SQLite", "description": "Single file" }],
+        "multiSelect": false }
+    ]
+  } }
+```
+
+Each question has 0 options (free text) or 2 to 6; labels are unique within a question and `description` is optional. The user can always answer in their own words as well as, or instead of, picking.
+
+**Response (Client → Server):** one answer per question, in order: the labels picked and any text typed.
+
+```json
+{ "jsonrpc": "2.0", "id": 12, "result": { "outcome": "answered", "answers": [{ "selected": ["SQLite"], "other": null }] } }
+```
+
+or, when the user closed the questions without answering:
+
+```json
+{ "jsonrpc": "2.0", "id": 12, "result": { "outcome": "dismissed" } }
+```
+
+The request is separate from `session/request_permission`: `ask_user` is never sent for approval, and `always_allowed_tools` or an "Allow Always" answer don't affect it. Questions from a `delegate_task` subagent arrive the same way, under the parent's `sessionId`. The request waits until the client answers; a `session/cancel` ends the turn without waiting for it. An error response counts as "can't ask the user here".
 
 ---
 

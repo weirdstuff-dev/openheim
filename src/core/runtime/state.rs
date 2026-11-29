@@ -21,6 +21,7 @@ use crate::{
     core::{
         agent::run_agent,
         client_io::ClientIo,
+        interaction::UserInteraction,
         llm::LlmClient,
         models::{ContentBlock, Effort, Message, Role, StopReason as CoreStopReason, StreamEvent},
         permission::{Approvals, PermissionGate, RememberingGate},
@@ -459,6 +460,7 @@ impl AgentState {
         prompt: Vec<ContentBlock>,
         permission_gate: Arc<dyn PermissionGate>,
         client_io: Arc<dyn ClientIo>,
+        interaction: Arc<dyn UserInteraction>,
         mut on_update: F,
     ) -> Result<CoreStopReason>
     where
@@ -595,6 +597,7 @@ impl AgentState {
             work_dir: &self.work_dir,
             cwd: &tool_cwd,
             client_io: &*client_io,
+            interaction: &*interaction,
         };
         let run_result = run_agent(
             &*llm,
@@ -1108,6 +1111,7 @@ mod new_session_tests {
                 vec![ContentBlock::from("hi")],
                 Arc::new(crate::core::permission::AllowAll),
                 Arc::new(crate::core::client_io::NoClientIo),
+                Arc::new(crate::core::interaction::NoInteraction),
                 |_| {},
             )
             .await

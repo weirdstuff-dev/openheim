@@ -340,6 +340,7 @@ src/
     permission.rs   PermissionGate trait — embedder hook for tool-call approval
     turn.rs         Cross-cutting turn controls (cancellation, etc.)
     client_io.rs    Optional delegation of file I/O to the ACP client
+    interaction.rs  UserInteraction trait — mid-turn questions to the user (ask_user)
     runtime/        The runtime core — used by acp, the other transports, and the library facade
       state.rs      AgentState — shared handle, request handlers
       session.rs    Live session map — state and eviction policy
@@ -353,7 +354,7 @@ src/
       sse.rs          Shared Server-Sent Events decoder for streaming
       retry.rs        Automatic retry with exponential backoff
   tools/            Tool trait, registry, and built-in tools
-    execute_command.rs / read_file.rs / write_file.rs / edit_file.rs / list_dir.rs / search.rs / web_fetch.rs
+    ask_user.rs / execute_command.rs / read_file.rs / write_file.rs / edit_file.rs / list_dir.rs / search.rs / web_fetch.rs
     delegate.rs       DelegateTool — delegate_task tool (subagents)
     args.rs           Shared tool-argument decoding
     sandbox.rs        Work-directory path validation (used by every file tool)
@@ -374,6 +375,7 @@ src/
     serve.rs        Connection loop wiring transports to the agent-client-protocol crate
     permission.rs   Adapts ACP session/request_permission to PermissionGate
     client_io.rs    Adapts ACP fs/* requests to ClientIo
+    interaction.rs  Adapts the _openheim/ask_user extension request to UserInteraction
     convert.rs      Maps ACP content blocks to core::models::ContentBlock
     util.rs         Shared ACP vocabulary (session modes, stop reasons, history replay)
   transport/
@@ -383,6 +385,7 @@ src/
   tui/              Interactive ratatui terminal UI
     app.rs          App state, command dispatch (:models, :theme, …)
     permission.rs   TUI permission prompt (Allow once/always, Reject)
+    question.rs     TUI questions from ask_user (pick options, type an answer)
     render.rs       Frame rendering, theme colors, chat item layout
     types.rs        ChatItem, AgentUpdate, Status, Screen enums
 ```

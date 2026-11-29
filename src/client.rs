@@ -17,6 +17,7 @@ use crate::{
     },
     core::{
         client_io::{ClientIo, NoClientIo},
+        interaction::{NoInteraction, UserInteraction},
         models::{ContentBlock, Effort, StopReason, StreamEvent},
         permission::{AllowAll, PermissionGate},
         runtime::{AgentMode, AgentState, LoadedSession, SessionSettings},
@@ -250,6 +251,7 @@ pub struct SessionHandle {
     state: Arc<AgentState>,
     permission_gate: Arc<dyn PermissionGate>,
     client_io: Arc<dyn ClientIo>,
+    interaction: Arc<dyn UserInteraction>,
 }
 
 impl SessionHandle {
@@ -259,6 +261,7 @@ impl SessionHandle {
             state,
             permission_gate: Arc::new(AllowAll),
             client_io: Arc::new(NoClientIo),
+            interaction: Arc::new(NoInteraction),
         }
     }
 
@@ -274,6 +277,14 @@ impl SessionHandle {
     /// to [`NoClientIo`], which always uses local disk.
     pub fn client_io(mut self, io: Arc<dyn ClientIo>) -> Self {
         self.client_io = io;
+        self
+    }
+
+    /// How this session's tools (`ask_user`, and any custom tool) ask the
+    /// user questions mid-turn. Defaults to [`NoInteraction`], which tells
+    /// them nobody can be asked.
+    pub fn interaction(mut self, interaction: Arc<dyn UserInteraction>) -> Self {
+        self.interaction = interaction;
         self
     }
 
@@ -298,6 +309,7 @@ impl SessionHandle {
                 input.into().blocks,
                 self.permission_gate.clone(),
                 self.client_io.clone(),
+                self.interaction.clone(),
                 on_update,
             )
             .await

@@ -29,6 +29,7 @@ src/
 │   ├── serve.rs        Connection loop wiring transports to agent-client-protocol
 │   ├── permission.rs   Adapts session/request_permission to core::PermissionGate
 │   ├── client_io.rs    Adapts fs/* requests to core::ClientIo
+│   ├── interaction.rs  Adapts the _openheim/ask_user request to core::UserInteraction
 │   ├── convert.rs      Maps ACP content blocks to core::models::ContentBlock
 │   └── util.rs         Shared ACP vocabulary (session modes, stop reasons, history replay)
 │
@@ -38,6 +39,7 @@ src/
 │   ├── permission.rs   PermissionGate trait — embedder hook for tool-call approval
 │   ├── turn.rs         Cross-cutting turn controls (cancellation, …)
 │   ├── client_io.rs    Optional delegation of file I/O to the ACP client
+│   ├── interaction.rs  UserInteraction trait — mid-turn questions to the user (ask_user)
 │   ├── runtime/        The runtime core — used by acp, the other transports, and the library facade
 │   │   ├── state.rs    AgentState — shared handle, request handlers
 │   │   ├── session.rs  Live session map — state and eviction policy
@@ -77,6 +79,7 @@ src/
 │   ├── mod.rs          ToolHandler / ToolExecutor traits, SystemToolExecutor
 │   ├── args.rs         parse::<T> / NonEmptyString — shared argument decoding
 │   ├── sandbox.rs      validate_path — work_dir boundary used by every file tool
+│   ├── ask_user.rs     Questions to the user through TurnContext::interaction; never needs approval
 │   ├── execute_command.rs
 │   ├── read_file.rs
 │   ├── write_file.rs
@@ -101,6 +104,7 @@ src/
     ├── mod.rs          Entry point — event loop, AgentUpdate channel
     ├── app.rs          App state, command dispatch (:models, :theme, …)
     ├── permission.rs   TUI permission prompt (Allow once/always, Reject)
+    ├── question.rs     TUI questions from ask_user (pick options, type an answer)
     ├── render.rs       Frame rendering, theme colors, chat item layout
     └── types.rs        ChatItem, AgentUpdate, Status, Screen enums
 ```
@@ -266,5 +270,6 @@ Every transport (`stdio`, `ws`, `run`) builds its `AgentState` the same way: `Op
 | Add an external tool source | `src/mcp/` | MCP servers via configuration or `OpenheimBuilder::mcp_server()` |
 | Add a new transport | `src/transport/` | Build via `OpenheimClient::builder().build()`, then call `acp::serve(your_transport, client)` |
 | Gate tool calls on user approval | any embedder | Implement `PermissionGate`, set via `SessionHandle::permission_gate()` |
+| Answer the agent's questions (`ask_user`) | any embedder | Implement `UserInteraction`, set via `SessionHandle::interaction()` |
 
 See [custom-tools.md](./custom-tools.md) and [custom-llm-provider.md](./custom-llm-provider.md) for step-by-step guides.

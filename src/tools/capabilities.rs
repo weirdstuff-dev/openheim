@@ -31,6 +31,10 @@ pub enum ApprovalScope {
     /// so key order and whitespace don't matter), e.g. `execute_command`:
     /// approving `git status` must not cover `git status && rm -rf ~`.
     ExactArguments,
+    /// The tool never needs approval: the agent loop runs it without asking
+    /// the permission gate, e.g. `ask_user`, which already puts the user
+    /// in the loop.
+    NotRequired,
 }
 
 /// What a [`super::ToolHandler`] declares about itself: whether it's

@@ -57,7 +57,7 @@ Every tool result, built-in, MCP or custom, is cut to 128 KiB (with a note sayin
 
 ### Tool approval
 
-The TUI and ACP clients (over stdio or `/ws`) ask before every tool call; `openheim run` and the library facade (unless given a permission gate) allow every call without asking. A tool named in **`always_allowed_tools`** runs without asking, in every session and for subagents too. The match is on the exact tool name, and it covers every call to that tool whatever its arguments: listing `execute_command` allows every shell command, where "Allow Always" in a prompt only covers that exact command. A name that matches no tool does nothing.
+The TUI and ACP clients (over stdio or `/ws`) ask before every tool call; `openheim run` and the library facade (unless given a permission gate) allow every call without asking. A tool named in **`always_allowed_tools`** runs without asking, in every session and for subagents too. The match is on the exact tool name, and it covers every call to that tool whatever its arguments: listing `execute_command` allows every shell command, where "Allow Always" in a prompt only covers that exact command. A name that matches no tool does nothing. `ask_user` never asks for approval: its questions already go to the user.
 
 ---
 
