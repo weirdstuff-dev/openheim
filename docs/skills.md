@@ -73,7 +73,7 @@ The `description` is what the model reads to decide when to load a skill on dema
 
 A skill reaches the model in one of two ways:
 
-- **Pinned** — the skills a session is started with ([`default_skills` and per-session skills](#enabling-skills)). Their full instructions are in the system message on every call.
+- **Pinned** — the skills pinned to a session: it starts with [`default_skills` and its per-session skills](#enabling-skills), and the list can be [changed mid-session](#changing-pinned-skills-mid-session). Their full instructions are in the system message on every call.
 - **On demand** — every other installed skill with a `description`. The system message lists only its name and description; when a task matches, the model calls the `skill` tool to load the instructions. A single-file skill without a description can be pinned but isn't offered on demand.
 
 The `skill` tool takes a skill `name` and an optional `path`:
@@ -163,9 +163,9 @@ Set `default_skills` in `~/.openheim/config.toml` to load skills automatically i
 default_skills = ["rules", "concise"]
 ```
 
-Default skills are merged with any per-session skills. Duplicates are deduplicated; defaults always appear first.
+A new session pins the default skills followed by its per-session skills, deduplicated. After that the defaults are pinned like any other skill, so a session can unpin them (see [Changing pinned skills mid-session](#changing-pinned-skills-mid-session)).
 
-A session can't be started with a skill that doesn't exist: `--skills`, `SessionBuilder::skills`, and ACP `session/new` fail with a "not found" error. A saved session keeps the skill list it started with; if one of those skill files is later deleted or renamed, the session still works and that skill is left out (with a warning in the log).
+A session can't be started with a skill that doesn't exist: `--skills`, `SessionBuilder::skills`, and ACP `session/new` fail with a "not found" error. A saved session keeps its pinned list; if one of those skills is later deleted or renamed, the session still works and that skill is left out (with a warning in the log).
 
 ### Per-session via CLI
 
@@ -189,6 +189,18 @@ let session = client
 ```
 
 Skills are persisted in the conversation metadata (`ConversationMeta.skills`), so they are restored when you resume a session with `resume_session` (or an ACP client's `session/load`).
+
+### Changing pinned skills mid-session
+
+A live session's pinned skills can be changed at any time. The next turn uses the new list, and saves it with the conversation, so a change made after the last turn is lost if the session isn't prompted again before it is resumed elsewhere.
+
+| Front-end | How |
+|---|---|
+| TUI | `:skill add <name>`, `:skill rm <name>`; `:skills` marks the pinned ones with `●` |
+| Rust library | `session.add_skill(name)`, `session.remove_skill(name)`, `session.set_skills(list)`; the current list is `session.settings().await?.skills` |
+| ACP | the `_openheim/set_skills` request ([api.md](api.md#329-pinned-skills-_openheimset_skills)) |
+
+Adding a skill that doesn't exist fails, the same as at session start; adding one that's already pinned does nothing, and removing one that isn't pinned fails. A pinned skill that has since been deleted from disk doesn't block other changes. Instructions the model already loaded with the `skill` tool stay in the conversation as a tool result; unpinning doesn't remove them.
 
 ---
 

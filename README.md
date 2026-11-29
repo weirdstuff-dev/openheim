@@ -149,7 +149,7 @@ models = ["llama3", "mistral", "codellama"]
 # Interactive TUI (default — no subcommand)
 openheim
 
-# Load skills in the TUI
+# Pin skills in the TUI (change them later with :skill add/rm)
 openheim --skills rust,debugging
 
 # Single headless prompt, streams to stdout
