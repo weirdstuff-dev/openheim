@@ -44,7 +44,7 @@ Skills are stored in `~/.openheim/skills/`, either as a folder or as a single fi
 - **Folder skill** — `<name>/SKILL.md`, the [Agent Skills](https://agentskills.io) format, so skills written for other agents work unchanged. Other files in the folder are left alone.
 - **Single-file skill** — `<name>.md`.
 
-The folder name, or the file name without `.md`, is the skill name. A name can't be both a folder and a file: such a skill doesn't load and isn't listed. Names are case-sensitive and must not contain spaces — use hyphens or underscores instead. Names must also be a single path component: `/`, `\`, and `..` are rejected, and a skill must resolve inside the skills directory (a symlink pointing elsewhere is refused). Skill names come from config, the CLI, and remote ACP clients, so they are validated as untrusted input.
+The folder name, or the file name without `.md`, is the skill name. A name can't be both a folder and a file: such a skill doesn't load and isn't listed. Names are case-sensitive. Use hyphens or underscores rather than spaces: a name with a space loads, but the TUI's `:skill add` can't take it. Names must be a single path component: `/`, `\`, and `..` are rejected, and a skill must resolve inside the skills directory (a symlink pointing elsewhere is refused). Skill names come from config, the CLI, and remote ACP clients, so they are validated as untrusted input.
 
 ### Frontmatter
 
