@@ -81,6 +81,17 @@ The `skill` tool takes a skill `name` and an optional `path`:
 - Without `path` it returns the skill's instructions. For a folder skill it also returns the folder's absolute path and the files in it (hidden files are skipped; up to 4 levels deep and 200 files).
 - With `path` it returns that file from the skill's folder, as text (up to 256 KiB). The path must be relative to the folder, without `..`, and must resolve inside it, so a symlink pointing out of the folder is refused.
 
+### Scripts
+
+A folder skill can ship scripts (`scripts/fill.py`, say) for the model to run instead of writing the code itself. Loading the skill gives the model the folder's absolute path, and the model runs a script with `execute_command` by its full path, e.g. `python3 ~/.openheim/skills/pdf-forms/scripts/fill.py form.pdf`. Only the script's output enters the conversation, not its source.
+
+- Scripts need [`allow_shell = true`](configuration.md). Without it, loading the skill tells the model its scripts can't run.
+- Plan mode can't run them either, as it offers no `execute_command`.
+- A script runs like any other command: in the session's working directory, through the permission prompt unless `execute_command` is in `always_allowed_tools`, and without an OS-level sandbox. Install only skills whose scripts you trust.
+- The model picks the interpreter from the instructions or the file extension, so a script doesn't need its executable bit set.
+
+### Where skill files are read from
+
 Skill files are read from the skills directory, not through the work directory sandbox, so the `skill` tool works wherever the session's `work_dir` is. It is read-only, never asks for approval, and is available in Plan mode. The catalog is rebuilt on every call, so a skill installed mid-session is offered from the next turn. A skill the model loaded stays in the conversation as a tool result.
 
 ---

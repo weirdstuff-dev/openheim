@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `ApprovalScope::NotRequired`: tools that skip the permission gate.
 - Folder skills (`<name>/SKILL.md`) and YAML frontmatter in skills.
 - `skill` tool and a catalog of unpinned skills: the model loads skills on demand.
+- Skill scripts: the model runs them with `execute_command` by their full path.
 - Pinned skills can change mid-session: `SessionHandle::{add_skill, remove_skill, set_skills}`, ACP `_openheim/set_skills`, TUI `:skill add|rm`.
 - `SessionSettings::skills`, and `_meta.skills` on ACP `session/new` and `session/load` responses.
 
