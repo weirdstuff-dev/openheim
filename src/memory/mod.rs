@@ -82,8 +82,8 @@ impl MemoryContext {
     /// Load or create a conversation and build the prompt context for an agent turn.
     ///
     /// Returns the resolved [`Conversation`] and a [`PromptBuilder`] already populated
-    /// with the system identity and the requested skills that load (a missing
-    /// one is logged and left out).
+    /// with the system identity, the requested skills that load (a missing
+    /// one is logged and left out), and the catalog of the other skills.
     ///
     /// A new conversation saves `default_skills` followed by `skill_names`
     /// (deduplicated); an existing one keeps the list it was saved with.
@@ -117,6 +117,13 @@ impl MemoryContext {
                 }
                 Err(e) => tracing::warn!(skill = %name, "prepare: skipping skill: {e}"),
             }
+        }
+
+        // Read every turn, so a skill installed mid-session is offered on
+        // the next one.
+        match self.skills.catalog(&conversation.meta.skills) {
+            Ok(catalog) => builder.set_catalog(catalog),
+            Err(e) => tracing::warn!("prepare: no skill catalog: {e}"),
         }
 
         Ok((conversation, builder))

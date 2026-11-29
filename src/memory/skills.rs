@@ -48,10 +48,19 @@ struct Frontmatter {
 
 /// A skill read from disk: its listing entry and its instructions with the
 /// frontmatter removed.
-struct Skill {
-    info: SkillInfo,
-    body: String,
+pub(crate) struct Skill {
+    pub info: SkillInfo,
+    pub body: String,
+    /// The canonical skill folder; `None` for a single-file skill.
+    pub root: Option<PathBuf>,
 }
+
+/// The most files [`SkillsManager::skill_files`] lists.
+const MAX_LISTED_FILES: usize = 200;
+/// How many folders deep [`SkillsManager::skill_files`] looks.
+const MAX_LIST_DEPTH: usize = 4;
+/// The largest file [`SkillsManager::read_skill_file`] returns.
+const MAX_SKILL_FILE_BYTES: u64 = 256 * 1024;
 
 /// Splits a leading `---`-delimited YAML block from `content`, returning
 /// `(frontmatter, body)`. Content that doesn't start with a `---` line has no
@@ -117,7 +126,7 @@ impl SkillsManager {
     /// frontmatter is invalid, or a symlink points it outside the skills
     /// directory.
     pub fn load_skill(&self, name: &str) -> Result<String> {
-        Ok(self.read(name)?.body)
+        Ok(self.load(name)?.body)
     }
 
     /// Loads multiple skills by name, returning `(name, content)` pairs in the same order.
@@ -156,7 +165,7 @@ impl SkillsManager {
         }
         let mut skills = Vec::new();
         for name in names {
-            match self.read(&name) {
+            match self.load(&name) {
                 Ok(skill) => skills.push(skill.info),
                 Err(e) => tracing::warn!(skill = %name, "skipping skill: {e}"),
             }
@@ -171,9 +180,128 @@ impl SkillsManager {
         Self { skills_dir: dir }
     }
 
+    /// The skills that can be loaded on demand: every loadable skill with a
+    /// description that isn't in `pinned`, sorted by name.
+    pub(crate) fn catalog(&self, pinned: &[String]) -> Result<Vec<SkillInfo>> {
+        let mut skills = self.list_skills()?;
+        skills.retain(|s| s.description.is_some() && !pinned.contains(&s.name));
+        Ok(skills)
+    }
+
+    /// Reads `rel`, a path relative to folder skill `name`, as text.
+    ///
+    /// Fails for a single-file skill, an absolute path or one with `..`, a
+    /// path that resolves (through a symlink) outside the skill's folder, a
+    /// directory, a file over 256 KiB, or one that isn't UTF-8.
+    pub(crate) fn read_skill_file(&self, name: &str, rel: &str) -> Result<String> {
+        let Some(root) = self.load(name)?.root else {
+            return Err(Error::InvalidArgument(format!(
+                "Skill '{name}' is a single file and has no other files"
+            )));
+        };
+        let rel_path = Path::new(rel);
+        if rel.is_empty()
+            || !rel_path
+                .components()
+                .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+        {
+            return Err(Error::InvalidArgument(format!(
+                "Invalid path '{rel}': give a path relative to the skill's folder, without '..'"
+            )));
+        }
+        let path = root.join(rel_path);
+        let canonical = path
+            .canonicalize()
+            .map_err(|e| Error::NotFound(format!("Skill '{name}' has no file '{rel}': {e}")))?;
+        if !canonical.starts_with(&root) {
+            return Err(Error::InvalidArgument(format!(
+                "'{rel}' resolves outside skill '{name}'"
+            )));
+        }
+        let meta = std::fs::metadata(&canonical)?;
+        if !meta.is_file() {
+            return Err(Error::InvalidArgument(format!(
+                "'{rel}' in skill '{name}' is not a file"
+            )));
+        }
+        if meta.len() > MAX_SKILL_FILE_BYTES {
+            return Err(Error::InvalidArgument(format!(
+                "'{rel}' in skill '{name}' is {} bytes, over the {MAX_SKILL_FILE_BYTES}-byte limit",
+                meta.len()
+            )));
+        }
+        let bytes = std::fs::read(&canonical)?;
+        String::from_utf8(bytes).map_err(|_| {
+            Error::InvalidArgument(format!(
+                "'{rel}' in skill '{name}' is not a text file; its full path is {}",
+                canonical.display()
+            ))
+        })
+    }
+
+    /// The files in a skill folder other than `SKILL.md`, as sorted paths
+    /// relative to `root`: those [`Self::read_skill_file`] can read. Hidden
+    /// entries are skipped, symlinked folders aren't followed, a symlink is
+    /// listed only if it resolves to a file inside `root`, and the walk stops
+    /// at 4 levels and 200 files; the flag says whether it stopped early.
+    pub(crate) fn skill_files(root: &Path) -> (Vec<String>, bool) {
+        struct Walk<'a> {
+            root: &'a Path,
+            files: Vec<String>,
+            truncated: bool,
+        }
+        fn walk(dir: &Path, prefix: &str, depth: usize, w: &mut Walk<'_>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            let mut entries: Vec<_> = entries.flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for entry in entries {
+                let Some(file_name) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                if file_name.starts_with('.') || (depth == 0 && file_name == SKILL_FILE) {
+                    continue;
+                }
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_symlink()
+                    && !entry
+                        .path()
+                        .canonicalize()
+                        .is_ok_and(|target| target.starts_with(w.root) && target.is_file())
+                {
+                    continue;
+                }
+                let rel = format!("{prefix}{file_name}");
+                if kind.is_dir() {
+                    if depth + 1 < MAX_LIST_DEPTH {
+                        walk(&entry.path(), &format!("{rel}/"), depth + 1, w);
+                    } else {
+                        w.truncated = true;
+                    }
+                } else if w.files.len() < MAX_LISTED_FILES {
+                    w.files.push(rel);
+                } else {
+                    w.truncated = true;
+                    return;
+                }
+            }
+        }
+        let mut w = Walk {
+            root,
+            files: Vec::new(),
+            truncated: false,
+        };
+        walk(root, "", 0, &mut w);
+        (w.files, w.truncated)
+    }
+
     /// Finds the file holding skill `name`, canonicalized and checked to lie
-    /// inside the skills directory, and whether it is a folder skill.
-    fn locate(&self, name: &str) -> Result<(PathBuf, bool)> {
+    /// inside the skills directory, and for a folder skill the canonical
+    /// folder.
+    fn locate(&self, name: &str) -> Result<(PathBuf, Option<PathBuf>)> {
         validate_skill_name(name)?;
         let folder_file = self.skills_dir.join(name).join(SKILL_FILE);
         let single_file = self.skills_dir.join(format!("{name}.md"));
@@ -196,20 +324,30 @@ impl SkillsManager {
         // Both sides are canonicalized: the file to follow symlinks (and
         // read what was checked), the directory because it may sit behind a
         // symlink itself (macOS `/var` → `/private/var`).
+        // A folder skill's `SKILL.md` must also stay inside its own folder,
+        // the same boundary the `skill` tool reads its other files within.
         let dir_canonical = self.skills_dir.canonicalize().map_err(Error::IoError)?;
+        let root = if is_folder {
+            Some(self.skills_dir.join(name).canonicalize()?)
+        } else {
+            None
+        };
+        let boundary = root.as_deref().unwrap_or(&dir_canonical);
         let canonical = path.canonicalize().map_err(Error::IoError)?;
-        if !canonical.starts_with(&dir_canonical) {
+        if !boundary.starts_with(&dir_canonical) || !canonical.starts_with(boundary) {
             return Err(Error::NotFound(format!(
                 "Skill '{}' resolves outside the skills directory",
                 name
             )));
         }
-        Ok((canonical, is_folder))
+        Ok((canonical, root))
     }
 
-    /// Reads and parses skill `name`, checking its frontmatter.
-    fn read(&self, name: &str) -> Result<Skill> {
-        let (path, is_folder) = self.locate(name)?;
+    /// Reads and parses skill `name`, checking its frontmatter: its listing
+    /// entry, its instructions, and for a folder skill the canonical folder.
+    pub(crate) fn load(&self, name: &str) -> Result<Skill> {
+        let (path, root) = self.locate(name)?;
+        let is_folder = root.is_some();
         let content = std::fs::read_to_string(&path)?;
         let invalid = |reason: String| Error::ParseError(format!("Skill '{name}': {reason}"));
         let (yaml, body) = split_frontmatter(&content).map_err(|e| invalid(e.to_string()))?;
@@ -240,6 +378,7 @@ impl SkillsManager {
                 description,
             },
             body: body.to_string(),
+            root,
         })
     }
 }

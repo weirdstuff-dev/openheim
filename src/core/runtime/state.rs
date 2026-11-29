@@ -31,7 +31,7 @@ use crate::{
     memory::{ConversationMeta, HistoryManager, MemoryContext},
     subagents::SubagentLoader,
     tools::{
-        DelegateTool, OverlayExecutor, ScopedExecutor, SystemToolExecutor, ToolExecutor,
+        DelegateTool, OverlayExecutor, ScopedExecutor, SkillTool, SystemToolExecutor, ToolExecutor,
         ToolHandler,
     },
 };
@@ -107,6 +107,10 @@ impl AgentState {
         };
         let (mut sys_executor, mcp_statuses) =
             SystemToolExecutor::build(&app_config.mcp_servers, allow_shell).await;
+        // Always registered, so a skill installed while running can be
+        // loaded without a restart. Before the custom tools, so one named
+        // `skill` replaces it.
+        sys_executor.register(Box::new(SkillTool::new(memory.skills.clone())));
         for tool in custom_tools {
             sys_executor.register(tool);
         }
