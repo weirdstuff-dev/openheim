@@ -3,15 +3,15 @@
 This document covers two related concepts:
 
 - **System identity** (`~/.openheim/system.md`) — the agent's base character, loaded on every session.
-- **Skills** (`~/.openheim/skills/`) — domain-specific instructions injected on demand.
+- **Skills** (`~/.openheim/skills/`) — domain-specific instructions, pinned to a session or loaded by the model when a task needs them.
 
 ---
 
 ## Agent Identity (`system.md`)
 
-`~/.openheim/system.md` defines who the agent is. It is loaded at the start of every session and is **required** — openheim will error on startup if the file is missing.
+`~/.openheim/system.md` defines who the agent is. It is read on every turn; without it, openheim uses the same default identity `openheim init` writes.
 
-Run `openheim init` to create it with a default starting point, then edit it to match how you want the agent to behave:
+Run `openheim init` to create it, then edit it to match how you want the agent to behave:
 
 ```markdown
 You are a senior software engineer specialising in Rust and distributed systems.
@@ -74,12 +74,18 @@ The `description` is what the model reads to decide when to load a skill on dema
 A skill reaches the model in one of two ways:
 
 - **Pinned** — the skills pinned to a session: it starts with [`default_skills` and its per-session skills](#enabling-skills), and the list can be [changed mid-session](#changing-pinned-skills-mid-session). Their full instructions are in the system message on every call.
-- **On demand** — every other installed skill with a `description`. The system message lists only its name and description; when a task matches, the model calls the `skill` tool to load the instructions. A single-file skill without a description can be pinned but isn't offered on demand.
+- **On demand** — every other installed skill with a `description`. The system message lists only its name and description (the catalog); when a task matches, the model calls the `skill` tool to load the instructions. A single-file skill without a description can be pinned but isn't offered on demand.
 
-The `skill` tool takes a skill `name` and an optional `path`:
+The catalog is rebuilt on every call, so a skill installed mid-session is offered from the next turn. A skill the model loaded stays in the conversation as a tool result.
+
+### The `skill` tool
+
+It takes a skill `name` and an optional `path`:
 
 - Without `path` it returns the skill's instructions. For a folder skill it also returns the folder's absolute path and the files in it (hidden files are skipped; up to 4 levels deep and 200 files).
 - With `path` it returns that file from the skill's folder, as text (up to 256 KiB). The path must be relative to the folder, without `..`, and must resolve inside it, so a symlink pointing out of the folder is refused.
+
+Skill files are read from the skills directory, not through the work directory sandbox, so the tool works wherever the session's `work_dir` is. It is read-only, never asks for approval, and is available in Plan mode. It works on pinned skills too.
 
 ### Scripts
 
@@ -90,9 +96,9 @@ A folder skill can ship scripts (`scripts/fill.py`, say) for the model to run in
 - A script runs like any other command: in the session's working directory, through the permission prompt unless `execute_command` is in `always_allowed_tools`, and without an OS-level sandbox. Install only skills whose scripts you trust.
 - The model picks the interpreter from the instructions or the file extension, so a script doesn't need its executable bit set.
 
-### Where skill files are read from
+### Subagents
 
-Skill files are read from the skills directory, not through the work directory sandbox, so the `skill` tool works wherever the session's `work_dir` is. It is read-only, never asks for approval, and is available in Plan mode. The catalog is rebuilt on every call, so a skill installed mid-session is offered from the next turn. A skill the model loaded stays in the conversation as a tool result.
+[Subagents](subagents.md) don't get the parent's identity or pinned skills. A subagent that has the `skill` tool (every one, unless its `tools` allowlist leaves it out) is shown the catalog of every skill with a description, and loads them the same way.
 
 ---
 
@@ -158,6 +164,8 @@ This skill is about systems programming. The assistant knows Rust and C.
 - **Be specific about output format.** If you want JSON, say so. If you want short answers, say so.
 - **State constraints explicitly.** "Never use `unwrap()` in library code" is more useful than "write safe code".
 - **Keep each skill focused.** Compose narrow skills rather than writing one mega-skill. A `rust.md` + `tdd.md` combo is easier to maintain and reuse than a single `rust-with-tdd.md`.
+- **Write the description for the model.** It's all the model sees of an unpinned skill, so name the task and when to use it: "Fills in PDF forms. Use when the user asks to complete a PDF form."
+- **Keep `SKILL.md` short and point to the rest.** Put long references in other files in the folder and say when to read them ("for field types, read `reference.md`"); the model loads them only when needed.
 - **Test with `openheim run`.** Quickly validate a skill's effect: `openheim run --skills rust "What is the idiomatic way to handle errors in Rust?"`
 
 ---
@@ -241,6 +249,22 @@ In the TUI, `:skills` lists them with their descriptions.
 You are a pragmatic software engineer who writes clean, well-tested code.
 You prefer simple solutions and always consider the maintenance burden of your suggestions.
 When you are uncertain, say so rather than guessing.
+```
+
+### `~/.openheim/skills/pdf-forms/SKILL.md`
+
+```markdown
+---
+name: pdf-forms
+description: Fills in PDF forms. Use when the user asks to complete a PDF form.
+---
+To fill a form:
+
+1. List its fields: `python3 scripts/fields.py <form.pdf>` (path relative to this skill's folder).
+2. Ask the user for any values you don't have.
+3. Write them in: `python3 scripts/fill.py <form.pdf> <values.json> <out.pdf>`.
+
+For field types and validation rules, read `reference.md`.
 ```
 
 ### `~/.openheim/skills/concise.md`
