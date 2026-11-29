@@ -23,9 +23,10 @@
 //! turn's [`ClientIo`](crate::core::client_io::ClientIo) when one is
 //! available; there is no separate sandbox wrapper.
 //!
-//! With the `rag` feature, an [`OpenheimClient`](crate::OpenheimClient) also
-//! registers `remember`, `search_memory`, `edit_memory`, and `forget`, and
-//! `delegate_task` is always registered.
+//! An [`OpenheimClient`](crate::OpenheimClient) also registers `skill`
+//! (load an installed skill's instructions or one of its files) and
+//! `delegate_task`, and with the `rag` feature `remember`, `search_memory`,
+//! `edit_memory`, and `forget`.
 //!
 //! Additional tools are loaded from MCP servers and registered under the
 //! `{server_name}__{tool_name}` namespace.
@@ -113,6 +114,7 @@ mod read_file;
 pub(crate) mod sandbox;
 mod scoped_executor;
 mod search;
+mod skill;
 mod web_fetch;
 mod write_file;
 
@@ -131,6 +133,7 @@ pub(crate) use delegate::DelegateTool;
 pub use execute_command::kill_running_commands;
 pub(crate) use overlay_executor::OverlayExecutor;
 pub(crate) use scoped_executor::ScopedExecutor;
+pub(crate) use skill::SkillTool;
 
 #[async_trait]
 pub trait ToolHandler: Send + Sync {

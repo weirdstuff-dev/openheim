@@ -27,7 +27,10 @@ async fn the_api_describes_the_agent_without_secrets() {
             .to_string()
             .contains("fake-model-2")
     );
-    assert_eq!(server.get("/api/skills").await, json!(["rust"]));
+    assert_eq!(
+        server.get("/api/skills").await,
+        json!([{"name": "rust", "description": null}])
+    );
     let tools = server.get("/api/tools").await.to_string();
     assert!(
         tools.contains("read_file") && tools.contains("stub__echo"),

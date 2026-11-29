@@ -54,7 +54,7 @@ Openheim is built in Rust from the ground up:
 - **Long-term memory** — ask the agent to remember something and it saves a note via the `remember` tool; later sessions recall it with `search_memory`, `edit_memory` updates a note in place, and `forget` drops a note by id. Nothing is stored or injected automatically. Works out of the box with keyword search (SQLite FTS5, no network); add an embedding provider under `[memory]` (any OpenAI-compatible endpoint or Gemini) and search becomes semantic via [sqlite-vec](https://github.com/asg017/sqlite-vec).
 - **Context-size tracking** — each session's current context size (the last LLM call's token usage) is tracked, persisted, and shown live in the TUI footer; embedders can read it via `SessionHandle::context_usage()` or `GET /api/sessions/{id}`
 - **System identity** — edit `~/.openheim/system.md` to define how the agent presents itself (created by `openheim init`; without it a default identity is used).
-- **Skills** — drop a markdown file into `~/.openheim/skills/` and it's injected into the system prompt. Set `default_skills` in config to auto-load skills every session; pass `--skills` for per-session additions. ACP clients can also pass skills per-session via `_meta`.
+- **Skills** — drop a skill folder (`<name>/SKILL.md`, the Agent Skills format) or a single markdown file into `~/.openheim/skills/`. Pin skills to a session with `default_skills` in config, `--skills`, or ACP `_meta`, and their instructions are injected into the system prompt; every other skill with a `description` in its frontmatter is listed in a catalog, and the model loads it on demand with the `skill` tool.
 - **ACP transport** — implements the [Agent Client Protocol](https://github.com/block/agent-client-protocol) over stdio (for editor integrations) and WebSocket (for remote clients), with real-time streaming of message chunks and tool calls
 - **Unified WebSocket** — single multiplexed `WS /ws` connection carries both ACP agent traffic (sessions, streaming, tool calls) and filesystem operations (file CRUD, live watching) via channel envelopes; filesystem operations are sandboxed to the configured `work_dir`
 - **Retry with backoff** — transient failures (429s, 5xx, network errors) are retried automatically with exponential backoff, or after the provider's `Retry-After`
@@ -149,7 +149,7 @@ models = ["llama3", "mistral", "codellama"]
 # Interactive TUI (default — no subcommand)
 openheim
 
-# Load skills in the TUI
+# Pin skills in the TUI (change them later with :skill add/rm)
 openheim --skills rust,debugging
 
 # Single headless prompt, streams to stdout
@@ -210,7 +210,7 @@ You prefer simple solutions and ask clarifying questions before making large cha
 
 ### Skills
 
-Skills are markdown files in `~/.openheim/skills/`. They are injected into the system prompt after the identity block.
+Skills are folders (`<name>/SKILL.md`) or markdown files in `~/.openheim/skills/`. Pinned skills are injected into the system prompt after the identity block; the rest are offered to the model by description, to load with the `skill` tool when a task needs one. A single-file skill needs a `description` in its frontmatter to be offered; without one it can only be pinned. See [docs/skills.md](docs/skills.md).
 
 ```bash
 # Run with specific skills for this session
@@ -354,7 +354,7 @@ src/
       sse.rs          Shared Server-Sent Events decoder for streaming
       retry.rs        Automatic retry with exponential backoff
   tools/            Tool trait, registry, and built-in tools
-    ask_user.rs / execute_command.rs / read_file.rs / write_file.rs / edit_file.rs / list_dir.rs / search.rs / web_fetch.rs
+    ask_user.rs / execute_command.rs / read_file.rs / write_file.rs / edit_file.rs / list_dir.rs / search.rs / web_fetch.rs / skill.rs
     delegate.rs       DelegateTool — delegate_task tool (subagents)
     args.rs           Shared tool-argument decoding
     sandbox.rs        Work-directory path validation (used by every file tool)

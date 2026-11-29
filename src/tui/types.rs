@@ -14,6 +14,8 @@ pub(crate) enum AgentUpdate {
     },
     ModeChanged(crate::core::runtime::AgentMode),
     EffortChanged(crate::core::models::Effort),
+    /// The session's pinned skills, after a change or a session switch.
+    Skills(Vec<String>),
     /// The context size after a session switch; `None` clears the footer.
     Usage(Option<crate::core::models::Usage>),
     /// Answers a `:sessions` request — persisted conversation metadata,

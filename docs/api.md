@@ -29,6 +29,8 @@ This document describes every HTTP and WebSocket endpoint that openheim server e
      - [Send Prompt](#325-send-prompt)
      - [Streaming Updates (Server → Client)](#326-streaming-updates-server--client)
      - [Mode and Effort Level](#327-mode-and-effort-level)
+     - [Questions to the User](#328-questions-to-the-user-_openheimask_user)
+     - [Pinned Skills](#329-pinned-skills-_openheimset_skills)
    - [Filesystem Channel](#33-filesystem-channel)
      - [Watch / Unwatch](#331-watch--unwatch)
      - [List Directory](#332-list-directory)
@@ -142,12 +144,15 @@ Returns available models grouped by provider.
 
 ### 2.3 `GET /api/skills`
 
-Returns a sorted list of installed skill names (loaded from `~/.openheim/skills/*.md`).
+Returns the installed skills (`~/.openheim/skills/<name>/SKILL.md` folders and `<name>.md` files), sorted by name. `description` comes from the skill's frontmatter and is `null` for a single-file skill without one. A skill that doesn't load (invalid frontmatter, say) is left out. See [skills.md](skills.md).
 
 **Response `200`:**
 
 ```json
-["debugging", "rust", "vue"]
+[
+  { "name": "debugging", "description": "Systematic debugging steps. Use when a test fails." },
+  { "name": "rust", "description": null }
+]
 ```
 
 ---
@@ -765,7 +770,10 @@ Handshake to negotiate capabilities. Must be called before creating sessions.
             "tool_count": 3
           }
         ],
-        "skills": ["debugging", "rust"],
+        "skills": [
+          { "name": "debugging", "description": "Systematic debugging steps. Use when a test fails." },
+          { "name": "rust", "description": null }
+        ],
         "tools": [
           {
             "type": "function",
@@ -821,7 +829,7 @@ Creates a new blank conversation session. Returns a `sessionId` used for all sub
 |---|---|---|---|
 | `cwd` | `string` | No | Working directory for the session: tools resolve relative paths and run commands here when it's inside the agent's `work_dir` (otherwise they use `work_dir`). Also stored for `session/list` filtering. |
 | `_meta.model` | `string` | No | Model override (must match a model from a configured provider) |
-| `_meta.skills` | `string[]` | No | Skills to load for this session |
+| `_meta.skills` | `string[]` | No | Skills to pin to this session, after `default_skills` |
 
 **Full WS message (Server → Client):**
 
@@ -834,13 +842,14 @@ Creates a new blank conversation session. Returns a `sessionId` used for all sub
     "result": {
       "sessionId": "550e8400-e29b-41d4-a716-446655440000",
       "modes": { … },
-      "configOptions": [ … ]
+      "configOptions": [ … ],
+      "_meta": { "skills": ["rules", "rust", "debugging"] }
     }
   }
 }
 ```
 
-> The `sessionId` is a UUID. Store it — it's required for all prompt requests. `modes` and `configOptions` are described in [§3.2.7](#327-mode-and-effort-level).
+> The `sessionId` is a UUID. Store it — it's required for all prompt requests. `modes` and `configOptions` are described in [§3.2.7](#327-mode-and-effort-level). `_meta.skills` is the session's pinned skills: `default_skills` followed by the requested ones. Change them with [`_openheim/set_skills`](#329-pinned-skills-_openheimset_skills).
 
 ---
 
@@ -986,10 +995,16 @@ The flow is:
   "data": {
     "jsonrpc": "2.0",
     "id": 4,
-    "result": null
+    "result": {
+      "modes": { … },
+      "configOptions": [ … ],
+      "_meta": { "skills": ["rust"] }
+    }
   }
 }
 ```
+
+`_meta.skills` is the session's pinned skills: as saved with its last turn, or the live list if the session is already live.
 
 **Error — session not found:**
 
@@ -1256,8 +1271,8 @@ Each session has a **mode** and an **effort level**, set independently of each o
 
 | Mode | Tools offered |
 |---|---|
-| `execute` (default) | Every tool, each call through the permission prompt (except `ask_user`, which never needs approval) |
-| `plan` | Only read-only tools (`ask_user`, `read_file`, `list_dir`, `search`, `web_fetch`, `search_memory`, and custom tools that declare `read_only`) |
+| `execute` (default) | Every tool, each call through the permission prompt (except `ask_user` and `skill`, which never need approval) |
+| `plan` | Only read-only tools (`ask_user`, `skill`, `read_file`, `list_dir`, `search`, `web_fetch`, `search_memory`, and custom tools that declare `read_only`) |
 
 | Effort level | What is sent to the provider |
 |---|---|
@@ -1338,6 +1353,23 @@ or, when the user closed the questions without answering:
 ```
 
 The request is separate from `session/request_permission`: `ask_user` is never sent for approval, and `always_allowed_tools` or an "Allow Always" answer don't affect it. Questions from a `delegate_task` subagent arrive the same way, under the parent's `sessionId`. The request waits until the client answers; a `session/cancel` ends the turn without waiting for it. An error response counts as "can't ask the user here".
+
+#### 3.2.9 Pinned Skills (`_openheim/set_skills`)
+
+A session's pinned skills are in its system prompt on every turn (see [skills.md](skills.md#pinned-and-on-demand-skills)). They start as `default_skills` plus `session/new`'s `_meta.skills`, and both `session/new` and `session/load` return them as `_meta.skills`. To change them mid-session, the client sends the whole new list:
+
+```json
+{ "jsonrpc": "2.0", "id": 7, "method": "_openheim/set_skills",
+  "params": { "sessionId": "550e8400-…", "skills": ["rust", "tdd"] } }
+```
+
+The response is the list now in effect, deduplicated:
+
+```json
+{ "jsonrpc": "2.0", "id": 7, "result": { "skills": ["rust", "tdd"] } }
+```
+
+The next turn uses the new list, and saves it with the conversation. Default skills can be unpinned like any other. A skill that isn't already pinned must load, or the request fails: with `resource_not_found` (`-32002`) for a missing skill or an invalid name (and for an unknown session), with an error naming the problem for one whose frontmatter is invalid. A pinned skill deleted from disk since doesn't block the request.
 
 ---
 
@@ -1748,7 +1780,11 @@ interface ModelsInfo {
 }
 
 // GET /api/skills
-type SkillsResponse = string[];
+interface SkillInfo {
+  name: string;
+  description: string | null;  // always set for a <name>/SKILL.md folder skill
+}
+type SkillsResponse = SkillInfo[];
 
 interface FunctionDefinition {
   name: string;
@@ -1786,7 +1822,7 @@ interface ConversationMeta {
   title?: string | null;
   model?: string | null;
   provider?: string | null;
-  skills: string[];
+  skills: string[];     // pinned skills, as of the last turn
   cwd?: string | null;  // populated after first prompt in the session
   context_usage?: Usage; // omitted until the first turn completes
   mode?: "execute" | "plan";  // as of the last turn
@@ -1914,7 +1950,7 @@ interface InitializeResponse {
   _meta?: {
     models?: ModelsInfo;
     mcp_servers?: McpServerStatus[];
-    skills?: string[];
+    skills?: SkillInfo[];
     tools?: Tool[];
   };
 }
@@ -1929,6 +1965,9 @@ interface NewSessionRequest {
 
 interface NewSessionResponse {
   sessionId: string; // UUID
+  _meta?: {
+    skills: string[]; // pinned skills: default_skills + the requested ones
+  };
 }
 
 // ─── ACP: session/list ──────────────────────────────────────
@@ -1958,7 +1997,23 @@ interface LoadSessionRequest {
   mcpServers?: unknown[]; // MCP server overrides (usually [])
 }
 
-// Response is null / empty result — history is delivered via session/update notifications
+// History is delivered via session/update notifications before the response
+interface LoadSessionResponse {
+  _meta?: {
+    skills: string[]; // pinned skills
+  };
+}
+
+// ─── ACP: _openheim/set_skills ──────────────────────────────
+
+interface SetSkillsRequest {
+  sessionId: string;
+  skills: string[];   // the whole new pinned list
+}
+
+interface SetSkillsResponse {
+  skills: string[];   // the list now in effect, deduplicated
+}
 
 interface ContentBlock {
   type: "text" | "image" | "audio" | "resource_link" | "resource";
@@ -2242,7 +2297,7 @@ Except for `session_busy` / `session_locked` / `http_error`, `data` is a human-r
 |---|---|---|---|
 | `GET` | `/api/config` | `AppConfig` (sanitized) | Server configuration |
 | `GET` | `/api/models` | `ModelsInfo` | Available models by provider |
-| `GET` | `/api/skills` | `string[]` | Installed skill names |
+| `GET` | `/api/skills` | `SkillInfo[]` | Installed skills |
 | `GET` | `/api/tools` | `Tool[]` | All tool definitions |
 | `GET` | `/api/mcp-servers` | `McpServerStatus[]` | MCP server statuses |
 | `GET` | `/api/sessions` | `ConversationMeta[]` | All persisted sessions, newest-first |
@@ -2263,6 +2318,7 @@ Except for `session_busy` / `session_locked` / `http_error`, `data` is a human-r
 | `agent` | `session/prompt` | Send a message in the active session |
 | `agent` | `session/set_mode` | Switch a session between `execute` and `plan` |
 | `agent` | `session/set_config_option` | Set a session's `model` or `effort` level |
+| `agent` | `_openheim/set_skills` | Replace a session's pinned skills |
 | `fs` | `watch` | Start watching directory |
 | `fs` | `unwatch` | Stop watching |
 | `fs` | `list` | List directory contents |

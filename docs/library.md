@@ -240,7 +240,7 @@ Sessions are the unit of conversation. Each session has its own message history,
 let session = client
     .new_session()
     .model("gpt-4o")                          // optional — overrides the config default
-    .skills(vec!["rust".into(), "tdd".into()]) // optional — names of ~/.openheim/skills/*.md
+    .skills(vec!["rust".into(), "tdd".into()]) // optional — skills to pin, after default_skills
     .cwd("/my/workspace")                      // optional — tools' working directory, inside work_dir
     .start()
     .await?;
@@ -347,10 +347,25 @@ session.set_mode(AgentMode::Execute).await?;
 session.set_effort(Effort::Low).await?;
 client.set_session_effort(session.id(), Effort::Medium).await?;
 
-let settings = session.settings().await?; // provider, model, mode, effort
+let settings = session.settings().await?; // provider, model, mode, effort, skills
 ```
 
 `OpenheimClient::builder().effort(level)` sets the level sessions start at. With a config file or `app_config`, it replaces the `effort` of the provider the builder resolves.
+
+### Pinned skills
+
+A session's pinned skills are in its system prompt on every turn. It starts with the config's `default_skills` followed by `.skills(...)`, and the list can change at any point after; the next prompt uses it and saves it with the conversation. Each call returns the new list.
+
+```rust
+session.add_skill("tdd").await?;              // after those already pinned; no-op if pinned
+session.remove_skill("rules").await?;         // a default skill too; fails if not pinned
+session.set_skills(vec!["rust".into()]).await?; // the whole list
+client.set_session_skills(session.id(), vec![]).await?;
+
+let pinned = session.settings().await?.skills;
+```
+
+Adding a skill that doesn't exist fails. Skills that aren't pinned are still offered to the model on demand; see [skills.md](skills.md#pinned-and-on-demand-skills).
 
 ### Context usage
 
@@ -544,11 +559,12 @@ A turn running on the session is cancelled first, and the delete waits up to 10 
 
 ## Skills
 
-`client.skills()` lists the skills in the data directory's `skills/`, sorted. Each is a Markdown file, `skills/<name>.md`, so read or edit its content there directly.
+`client.skills()` lists the skills in the data directory's `skills/` as `SkillInfo { name, description }`, sorted by name. A skill is a folder, `skills/<name>/SKILL.md`, or a single file, `skills/<name>.md`, so read or edit its content there directly. See [skills.md](skills.md) for the format.
 
 ```rust
-let skills = client.skills()?;
-// → ["debugging", "rust", "tdd"]
+for skill in client.skills()? {
+    println!("{}: {}", skill.name, skill.description.as_deref().unwrap_or("-"));
+}
 ```
 
 History is reached through the session methods above (`list_sessions`, `get_session`, `resume_session`, `delete_session`).

@@ -231,7 +231,9 @@ pub(super) enum Overlay {
         scroll: usize,
     },
     SkillsViewer {
-        items: Vec<String>,
+        items: Vec<crate::SkillInfo>,
+        /// The session's pinned skills, marked in the list.
+        pinned: Vec<String>,
         scroll: usize,
     },
     ThemePicker {
@@ -343,6 +345,8 @@ pub(super) enum AgentCommand {
     SwitchModel { provider: String, model: String },
     SetMode(crate::core::runtime::AgentMode),
     SetEffort(crate::core::models::Effort),
+    AddSkill(String),
+    RemoveSkill(String),
     SwitchSession { id: String, cwd: std::path::PathBuf },
     ListSessions,
     NewSession,

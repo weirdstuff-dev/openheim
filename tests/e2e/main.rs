@@ -11,6 +11,7 @@ mod providers;
 mod rag;
 mod server;
 mod sessions;
+mod skills;
 mod smoke;
 mod subagents;
 mod tools;

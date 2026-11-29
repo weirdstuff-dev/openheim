@@ -183,12 +183,13 @@ async fn system_md_and_skills_shape_the_system_prompt() {
     std::os::unix::fs::symlink("/etc/hosts", env.data().join("skills/escape.md")).unwrap();
     env.script([text("a")]);
     let client = env.client().await;
-    let listed = client.skills().unwrap();
-    assert!(
-        ["base", "go", "rust"]
-            .iter()
-            .all(|s| listed.contains(&s.to_string()))
-    );
+    let listed: Vec<String> = client
+        .skills()
+        .unwrap()
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(listed, ["base", "go", "rust"]);
 
     let skills = vec!["go".to_string(), "rust".to_string()];
     let handle = client
@@ -210,6 +211,82 @@ async fn system_md_and_skills_shape_the_system_prompt() {
     assert_eq!(system.matches("RUST-SKILL").count(), 1);
     assert!(system.contains("GO-SKILL"));
     for bad in ["../system", "escape"] {
+        let start = client.new_session().skills(vec![bad.into()]).start().await;
+        assert!(start.is_err(), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn folder_skills_and_frontmatter_are_listed_and_loaded() {
+    let env = Env::with(Kind::OpenAi, "").await;
+    let skills = env.data().join("skills");
+    let write = |rel: &str, body: &str| {
+        let path = skills.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    };
+    write(
+        "review/SKILL.md",
+        "---\nname: review\ndescription: Reviews diffs.\nlicense: MIT\nmetadata:\n  v: 1\n---\nREVIEW-SKILL",
+    );
+    write("review/scripts/check.sh", "echo ok");
+    write("plain.md", "PLAIN-SKILL");
+    write("tagged.md", "---\ndescription: Tagged.\n---\nTAGGED-SKILL");
+    write("dup/SKILL.md", "---\nname: dup\ndescription: d\n---\nx");
+    write("dup.md", "x");
+    write("nodesc/SKILL.md", "---\nname: nodesc\n---\nx");
+    write("noname/SKILL.md", "---\ndescription: d\n---\nx");
+    write(
+        "wrongname/SKILL.md",
+        "---\nname: other\ndescription: d\n---\nx",
+    );
+    write("broken.md", "---\nname: [\n---\nx");
+    write("unclosed.md", "---\nname: unclosed\nx");
+    write("notaskill/notes.md", "x");
+    env.script([text("a")]);
+    let client = env.client().await;
+
+    let listed: Vec<(String, Option<String>)> = client
+        .skills()
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.name, s.description))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("plain".into(), None),
+            ("review".into(), Some("Reviews diffs.".into())),
+            ("tagged".into(), Some("Tagged.".into())),
+        ]
+    );
+
+    let handle = client
+        .new_session()
+        .skills(vec!["review".into(), "tagged".into(), "plain".into()])
+        .cwd(&env.work)
+        .start()
+        .await
+        .unwrap();
+    handle.prompt("x", |_| {}).await.unwrap();
+    let system = env.llm.last()["messages"][0].to_string();
+    for body in ["REVIEW-SKILL", "TAGGED-SKILL", "PLAIN-SKILL"] {
+        assert!(system.contains(body), "{body} missing: {system}");
+    }
+    assert!(
+        !system.contains("Reviews diffs.") && !system.contains("license"),
+        "{system}"
+    );
+
+    for bad in [
+        "dup",
+        "nodesc",
+        "noname",
+        "wrongname",
+        "broken",
+        "unclosed",
+        "notaskill",
+    ] {
         let start = client.new_session().skills(vec![bad.into()]).start().await;
         assert!(start.is_err(), "{bad}");
     }

@@ -38,7 +38,9 @@ const HELP_TEXT: &str = ":help                show this\n\
                          :effort           current effort level\n\
                          :effort <level>   set effort (default, low, medium, high)\n\
                          :mcp                 MCP servers\n\
-                         :skills              available skills\n\
+                         :skills              available skills (● pinned)\n\
+                         :skill add <name>    pin a skill to this session\n\
+                         :skill rm <name>     unpin a skill\n\
                          :theme               change accent color\n\
                          :theme <name>        apply color directly\n\n\
                          ↑/↓  scroll · PgUp/PgDn  page\n\
@@ -108,6 +110,7 @@ pub(super) struct App {
     app_config: AppConfig,
     /// Where `:skills` looks and `:theme` writes.
     paths: RuntimePaths,
+    /// The session's pinned skills, kept current by `AgentUpdate::Skills`.
     skills: Vec<String>,
     theme: Theme,
     channels: AgentChannels,
@@ -197,6 +200,12 @@ impl App {
             AgentUpdate::EffortChanged(effort) => {
                 self.agent_config.effort = effort;
                 self.push(ChatItem::SystemInfo(format!("effort: {effort}")));
+            }
+            AgentUpdate::Skills(skills) => {
+                if let Some(Overlay::SkillsViewer { pinned, .. }) = &mut self.overlay {
+                    pinned.clone_from(&skills);
+                }
+                self.skills = skills;
             }
             AgentUpdate::SessionList(sessions) => {
                 if sessions.is_empty() {
@@ -608,14 +617,36 @@ impl App {
                     Ok(names) if names.is_empty() => {
                         self.push(ChatItem::SystemInfo(
                             "no skills available\n\
-                             add <name>.md files to ~/.openheim/skills/"
+                             add <name>/SKILL.md folders or <name>.md files to ~/.openheim/skills/"
                                 .to_string(),
                         ));
                     }
                     Ok(items) => {
-                        self.overlay = Some(Overlay::SkillsViewer { items, scroll: 0 });
+                        self.overlay = Some(Overlay::SkillsViewer {
+                            items,
+                            pinned: self.skills.clone(),
+                            scroll: 0,
+                        });
                     }
                     Err(e) => self.push(ChatItem::Err(e.to_string())),
+                }
+            }
+            "skill" => {
+                let mut words = arg.split_whitespace();
+                let command = match (words.next(), words.next(), words.next()) {
+                    (Some("add"), Some(name), None) => Some(AgentCommand::AddSkill(name.into())),
+                    (Some("rm" | "remove"), Some(name), None) => {
+                        Some(AgentCommand::RemoveSkill(name.into()))
+                    }
+                    _ => None,
+                };
+                match command {
+                    Some(command) => {
+                        let _ = self.channels.commands.send(command);
+                    }
+                    None => self.push(ChatItem::SystemInfo(
+                        "usage: :skill add <name> · :skill rm <name>".to_string(),
+                    )),
                 }
             }
             "theme" => {
@@ -818,9 +849,11 @@ impl App {
             Some(Overlay::McpViewer { rows, scroll }) => {
                 render::render_mcp_viewer(f, area, rows, *scroll, theme)
             }
-            Some(Overlay::SkillsViewer { items, scroll }) => {
-                render::render_skills_viewer(f, area, items, *scroll, theme)
-            }
+            Some(Overlay::SkillsViewer {
+                items,
+                pinned,
+                scroll,
+            }) => render::render_skills_viewer(f, area, items, pinned, *scroll, theme),
             Some(Overlay::ThemePicker { selected }) => {
                 render::render_theme_picker(f, area, *selected, &self.theme.name, theme)
             }
@@ -895,6 +928,24 @@ mod tests {
 
         assert!(in_help.contains(&":new"), "{in_help:?}");
         assert_eq!(in_help, on_welcome);
+    }
+
+    #[test]
+    fn a_pinned_skills_update_refreshes_an_open_skills_viewer() {
+        let mut app = test_app();
+        app.overlay = Some(Overlay::SkillsViewer {
+            items: vec![],
+            pinned: vec![],
+            scroll: 0,
+        });
+
+        app.handle_update(AgentUpdate::Skills(vec!["rust".into()]));
+
+        assert_eq!(app.skills, ["rust"]);
+        assert!(matches!(
+            &app.overlay,
+            Some(Overlay::SkillsViewer { pinned, .. }) if pinned == &["rust"]
+        ));
     }
 
     fn ctrl_c() -> KeyEvent {
