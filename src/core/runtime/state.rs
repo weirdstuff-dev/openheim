@@ -140,6 +140,7 @@ impl AgentState {
             app_config.clone(),
             config.clone(),
             http.clone(),
+            memory.skills.clone(),
         );
         sys_executor.register(Box::new(delegate.clone()));
         let executor = Arc::new(sys_executor) as Arc<dyn ToolExecutor>;

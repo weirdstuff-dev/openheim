@@ -313,6 +313,41 @@ async fn plan_mode_can_load_skills() {
     assert!(turn.ok_result().contains("REVIEW-BODY"));
 }
 
+#[tokio::test]
+async fn subagents_see_the_catalog_but_not_the_parents_pinned_skills() {
+    let env = pinning_env().await;
+    let delegate = |args: serde_json::Value| tool("delegate_task", args);
+    env.script([
+        delegate(json!({"system_prompt": "You are SUB-A.", "task": "t"})),
+        tool("skill", json!({"name": "extra"})),
+        text("A"),
+        delegate(json!({"system_prompt": "You are SUB-B.", "task": "t", "tools": ["read_file"]})),
+        text("B"),
+        text("done"),
+    ]);
+    env.session().await.say("go").await;
+
+    let requests = env.llm.requests();
+    // The subagent's next call carries its `skill` result.
+    let sub_a_after = requests[2].body["messages"].to_string();
+    assert!(sub_a_after.contains("EXTRA-BODY"), "{sub_a_after}");
+    let parent = requests[0].body["messages"][0].to_string();
+    assert!(parent.contains("BASE-BODY"), "{parent}");
+    let sub_a = requests[1].body["messages"][0].to_string();
+    assert!(
+        sub_a.contains("SUB-A")
+            && sub_a.contains("- base: BASE-DESC")
+            && sub_a.contains("- extra: EXTRA-DESC")
+            && !sub_a.contains("BASE-BODY"),
+        "{sub_a}"
+    );
+    let sub_b = requests[4].body["messages"][0].to_string();
+    assert!(
+        sub_b.contains("SUB-B") && !sub_b.contains("available but not loaded"),
+        "{sub_b}"
+    );
+}
+
 /// A folder skill `gen` with a script that echoes its argument.
 fn script_skill(env: &Env) {
     skill(
