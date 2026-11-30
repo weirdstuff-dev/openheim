@@ -1,5 +1,6 @@
 mod app;
 mod permission;
+mod question;
 mod render;
 mod state;
 mod types;
@@ -25,6 +26,7 @@ use tokio::sync::mpsc;
 use crate::{
     client::{OpenheimClient, SessionHandle},
     core::{
+        interaction::UserInteraction,
         models::{Effort, StopReason},
         permission::PermissionGate,
         runtime::AgentMode,
@@ -33,6 +35,7 @@ use crate::{
 
 use app::App;
 use permission::TuiPermissionGate;
+use question::TuiInteraction;
 use state::{AgentChannels, AgentCommand};
 use types::{AgentUpdate, ChatItem};
 
@@ -118,13 +121,18 @@ pub async fn run(client: OpenheimClient, skills: Vec<String>) -> crate::error::R
     let (permission_tx, mut permission_rx) =
         mpsc::unbounded_channel::<permission::PendingPermission>();
     let permission_gate: Arc<dyn PermissionGate> = Arc::new(TuiPermissionGate::new(permission_tx));
+    let (question_tx, mut question_rx) = mpsc::unbounded_channel::<question::PendingQuestions>();
+    let interaction: Arc<dyn UserInteraction> = Arc::new(TuiInteraction::new(question_tx));
 
     let session = client
         .new_session()
         .skills(skills.clone())
         .start()
         .await?
-        .permission_gate(permission_gate.clone());
+        .permission_gate(permission_gate.clone())
+        .interaction(interaction.clone());
+    // With the default skills, which `skills` doesn't name.
+    let pinned = session.settings().await?.skills;
 
     let (update_tx, mut update_rx) = mpsc::unbounded_channel::<AgentUpdate>();
     let (commands_tx, commands_rx) = mpsc::unbounded_channel::<AgentCommand>();
@@ -134,6 +142,7 @@ pub async fn run(client: OpenheimClient, skills: Vec<String>) -> crate::error::R
         AgentTask {
             client: client.clone(),
             permission_gate,
+            interaction,
             skills: skills.clone(),
             default_provider: agent_config.provider_name.clone(),
             default_model: agent_config.model.clone(),
@@ -146,7 +155,7 @@ pub async fn run(client: OpenheimClient, skills: Vec<String>) -> crate::error::R
         agent_config,
         app_config,
         paths,
-        skills,
+        pinned,
         AgentChannels {
             commands: commands_tx,
             cancel: cancel_tx,
@@ -218,6 +227,9 @@ pub async fn run(client: OpenheimClient, skills: Vec<String>) -> crate::error::R
             Some(request) = permission_rx.recv() => {
                 app.handle_permission_request(request);
             }
+            Some(request) = question_rx.recv() => {
+                app.handle_question_request(request);
+            }
         }
     }
 
@@ -237,6 +249,7 @@ pub async fn run(client: OpenheimClient, skills: Vec<String>) -> crate::error::R
 struct AgentTask {
     client: OpenheimClient,
     permission_gate: Arc<dyn PermissionGate>,
+    interaction: Arc<dyn UserInteraction>,
     /// For `:new`: the same skills as at startup.
     skills: Vec<String>,
     /// The model a new session falls back to when the active one no
@@ -261,12 +274,15 @@ impl AgentTask {
         let mut current_model = self.default_model.clone();
         // The UI starts out showing the first session's settings
         // (`App::new`), so there's nothing to report for it.
-        let mut current = match session.settings().await {
-            Ok(settings) => Current {
-                mode: Some(settings.mode),
-                effort: Some(settings.effort),
-            },
-            Err(_) => Current::default(),
+        let (mut current, mut shown_skills) = match session.settings().await {
+            Ok(settings) => (
+                Current {
+                    mode: Some(settings.mode),
+                    effort: Some(settings.effort),
+                },
+                settings.skills,
+            ),
+            Err(_) => Default::default(),
         };
         while let Some(command) = commands.recv().await {
             match command {
@@ -293,6 +309,12 @@ impl AgentTask {
                     Ok(()) => self.report_settings(&session, &mut current).await,
                     Err(e) => self.send(AgentUpdate::Error(e.to_string())),
                 },
+                AgentCommand::AddSkill(name) => {
+                    self.report_skill_change(session.add_skill(&name).await, &mut shown_skills)
+                }
+                AgentCommand::RemoveSkill(name) => {
+                    self.report_skill_change(session.remove_skill(&name).await, &mut shown_skills)
+                }
                 AgentCommand::SwitchSession { id, cwd } => {
                     let resumed = self
                         .resume(&id, cwd, &mut current_provider, &mut current_model)
@@ -300,6 +322,7 @@ impl AgentTask {
                     if let Some(restored) = resumed {
                         session = restored;
                         self.report_settings(&session, &mut current).await;
+                        self.report_skills(&session, &mut shown_skills).await;
                     }
                 }
                 AgentCommand::NewSession => {
@@ -309,6 +332,7 @@ impl AgentTask {
                     if let Some(new_session) = started {
                         session = new_session;
                         self.report_settings(&session, &mut current).await;
+                        self.report_skills(&session, &mut shown_skills).await;
                     }
                 }
                 AgentCommand::ListSessions => match self.client.list_sessions(None).await {
@@ -321,6 +345,41 @@ impl AgentTask {
 
     fn send(&self, update: AgentUpdate) {
         let _ = self.updates.send(update);
+    }
+
+    /// Tells the UI the pinned skills after a `:skill add` / `:skill rm`,
+    /// with a notice; `shown` is updated to match.
+    fn report_skill_change(
+        &self,
+        result: crate::error::Result<Vec<String>>,
+        shown: &mut Vec<String>,
+    ) {
+        match result {
+            Ok(skills) => {
+                let notice = if skills.is_empty() {
+                    "no pinned skills".to_string()
+                } else {
+                    format!("pinned skills: {}", skills.join(", "))
+                };
+                self.send(AgentUpdate::Notice(notice));
+                shown.clone_from(&skills);
+                self.send(AgentUpdate::Skills(skills));
+            }
+            Err(e) => self.send(AgentUpdate::Error(e.to_string())),
+        }
+    }
+
+    /// Tells the UI `session`'s pinned skills if they differ from `shown`,
+    /// which is updated to match.
+    async fn report_skills(&self, session: &SessionHandle, shown: &mut Vec<String>) {
+        match session.settings().await {
+            Ok(settings) if settings.skills != *shown => {
+                shown.clone_from(&settings.skills);
+                self.send(AgentUpdate::Skills(settings.skills));
+            }
+            Ok(_) => {}
+            Err(e) => self.send(AgentUpdate::Error(e.to_string())),
+        }
     }
 
     /// Tells the UI about `session`'s mode and effort level where they
@@ -393,7 +452,9 @@ impl AgentTask {
                 return None;
             }
         };
-        let restored = restored.permission_gate(self.permission_gate.clone());
+        let restored = restored
+            .permission_gate(self.permission_gate.clone())
+            .interaction(self.interaction.clone());
         // Sent as one batch, so the app repaints once.
         let mut history = Vec::new();
         if let Some(warning) = loaded.warning {
@@ -437,7 +498,9 @@ impl AgentTask {
             .start()
             .await
         {
-            Ok(new_session) => new_session.permission_gate(self.permission_gate.clone()),
+            Ok(new_session) => new_session
+                .permission_gate(self.permission_gate.clone())
+                .interaction(self.interaction.clone()),
             Err(e) => {
                 self.send(AgentUpdate::Error(e.to_string()));
                 return None;
@@ -569,6 +632,7 @@ mod tests {
         let task = AgentTask {
             client: client.clone(),
             permission_gate: Arc::new(crate::core::permission::AllowAll),
+            interaction: Arc::new(crate::core::interaction::NoInteraction),
             skills: vec![],
             default_provider: "local".into(),
             default_model: "m1".into(),
@@ -632,6 +696,7 @@ mod tests {
         let task = AgentTask {
             client: client.clone(),
             permission_gate: Arc::new(crate::core::permission::AllowAll),
+            interaction: Arc::new(crate::core::interaction::NoInteraction),
             skills: vec![],
             default_provider: "local".into(),
             default_model: "m1".into(),

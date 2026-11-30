@@ -4,8 +4,9 @@
 //! plus optional model and tool overrides), which is never saved.
 //!
 //! Each call runs a separate [`run_agent`] turn with its own history and
-//! system prompt (not the parent's `system.md` or skills), and returns only
-//! the subagent's final answer.
+//! system prompt (not the parent's `system.md` or pinned skills), and returns
+//! only the subagent's final answer. A subagent that has the `skill` tool is
+//! shown the catalog of installed skills, so it can load one on demand.
 
 use std::sync::Arc;
 
@@ -20,7 +21,7 @@ use crate::core::models::{Message, StopReason, Tool};
 use crate::core::permission::{PermissionDecision, PermissionGate, PermissionRequest};
 use crate::core::turn::TurnContext;
 use crate::error::{Error, Result};
-use crate::memory::PromptBuilder;
+use crate::memory::{PromptBuilder, SkillsManager};
 use crate::subagents::AgentProfile;
 
 use super::args::parse;
@@ -66,6 +67,8 @@ pub struct DelegateTool {
     /// Where clients for profiles with their own model get their
     /// `reqwest::Client`.
     http: Arc<HttpClients>,
+    /// The skill catalog shown to a subagent that has the `skill` tool.
+    skills: SkillsManager,
 }
 
 impl DelegateTool {
@@ -76,6 +79,7 @@ impl DelegateTool {
         app_config: AppConfig,
         base_config: AgentConfig,
         http: Arc<HttpClients>,
+        skills: SkillsManager,
     ) -> Self {
         Self {
             base_executor,
@@ -84,6 +88,7 @@ impl DelegateTool {
             app_config,
             base_config,
             http,
+            skills,
         }
     }
 
@@ -97,6 +102,7 @@ impl DelegateTool {
             app_config: self.app_config.clone(),
             base_config: config,
             http: self.http.clone(),
+            skills: self.skills.clone(),
         }
     }
 
@@ -282,6 +288,19 @@ impl ToolHandler for DelegateTool {
 
         let mut prompt_builder = PromptBuilder::new();
         prompt_builder.set_system(profile.system_prompt.clone());
+        // No pinned skills: a subagent has none, so every skill with a
+        // description is in the catalog. Only offered with the tool to load it.
+        let has_skill_tool = executor
+            .list_tools()
+            .iter()
+            .any(|t| t.function.name == "skill");
+        if has_skill_tool {
+            let skills = self.skills.clone();
+            match tokio::task::spawn_blocking(move || skills.catalog(&[])).await? {
+                Ok(catalog) => prompt_builder.set_catalog(catalog),
+                Err(e) => tracing::warn!("delegate_task: no skill catalog: {e}"),
+            }
+        }
 
         // Fresh, isolated history — the subagent only ever sees its own task.
         let mut messages = vec![Message::user(args.task.clone())];

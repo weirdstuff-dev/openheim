@@ -118,7 +118,10 @@ name or an inline `system_prompt`, openheim:
    escalate privileges beyond what the parent has.
 3. Starts a **fresh, isolated** agent run: its own message history (just the `task`
    as the first user message) and its own system prompt (the profile's persona —
-   not the parent's `system.md` or skills) — but the **same cancellation token
+   not the parent's `system.md` or pinned skills). If its tools include `skill`
+   (true unless a `tools` allowlist leaves it out), the prompt also lists every
+   installed skill with a description, so the subagent can load one on demand
+   (see [skills.md](skills.md#pinned-and-on-demand-skills)). It shares the **same cancellation token
    and permission gate** as the orchestrating turn. Every tool call the subagent
    makes is checked exactly like the orchestrator's own (e.g. an interactive
    client still sees `session/request_permission` for a subagent's shell

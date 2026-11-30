@@ -21,6 +21,7 @@ use crate::{
     core::{
         agent::run_agent,
         client_io::ClientIo,
+        interaction::UserInteraction,
         llm::LlmClient,
         models::{ContentBlock, Effort, Message, Role, StopReason as CoreStopReason, StreamEvent},
         permission::{Approvals, PermissionGate, RememberingGate},
@@ -30,7 +31,7 @@ use crate::{
     memory::{ConversationMeta, HistoryManager, MemoryContext},
     subagents::SubagentLoader,
     tools::{
-        DelegateTool, OverlayExecutor, ScopedExecutor, SystemToolExecutor, ToolExecutor,
+        DelegateTool, OverlayExecutor, ScopedExecutor, SkillTool, SystemToolExecutor, ToolExecutor,
         ToolHandler,
     },
 };
@@ -106,6 +107,10 @@ impl AgentState {
         };
         let (mut sys_executor, mcp_statuses) =
             SystemToolExecutor::build(&app_config.mcp_servers, allow_shell).await;
+        // Always registered, so a skill installed while running can be
+        // loaded without a restart. Before the custom tools, so one named
+        // `skill` replaces it.
+        sys_executor.register(Box::new(SkillTool::new(memory.skills.clone(), allow_shell)));
         for tool in custom_tools {
             sys_executor.register(tool);
         }
@@ -135,6 +140,7 @@ impl AgentState {
             app_config.clone(),
             config.clone(),
             http.clone(),
+            memory.skills.clone(),
         );
         sys_executor.register(Box::new(delegate.clone()));
         let executor = Arc::new(sys_executor) as Arc<dyn ToolExecutor>;
@@ -201,10 +207,12 @@ impl AgentState {
         // An unknown skill is the caller's mistake, so it's reported here
         // rather than silently left out of every turn.
         let skills_manager = self.memory.skills.clone();
+        // A missing default skill is only logged at each turn, as before.
         let requested = skills.clone();
         tokio::task::spawn_blocking(move || skills_manager.load_skills(&requested))
             .await
             .map_err(Error::from)??;
+        let skills = self.memory.session_skills(&skills);
         let cwd = normalize_cwd(cwd);
         let tool_cwd = tool_cwd(&cwd, &self.work_dir);
         // No write lease: only a running turn (`Self::prompt`) takes one.
@@ -402,7 +410,93 @@ impl AgentState {
             model: s.config.model.clone(),
             mode: s.mode,
             effort: s.config.effort,
+            skills: s.skills.clone(),
         })
+    }
+
+    /// Replaces a live session's pinned skills with `skills` (deduplicated,
+    /// in order) and returns the new list; the next turn uses them, and
+    /// saves them with the conversation.
+    ///
+    /// Fails if a skill that isn't already pinned doesn't load. One that is
+    /// pinned but has since been deleted may stay, as it does at each turn.
+    pub async fn set_session_skills(
+        &self,
+        session_id: &str,
+        skills: Vec<String>,
+    ) -> Result<Vec<String>> {
+        self.update_session_skills(session_id, |_| Ok(skills.clone()))
+            .await
+    }
+
+    /// Pins `name` to a live session, after the skills already pinned; see
+    /// [`Self::set_session_skills`]. Already pinned is not an error.
+    pub async fn add_session_skill(&self, session_id: &str, name: &str) -> Result<Vec<String>> {
+        self.update_session_skills(session_id, |current| {
+            let mut skills = current.to_vec();
+            skills.push(name.to_string());
+            Ok(skills)
+        })
+        .await
+    }
+
+    /// Unpins `name` from a live session; see [`Self::set_session_skills`].
+    /// Fails if it isn't pinned.
+    pub async fn remove_session_skill(&self, session_id: &str, name: &str) -> Result<Vec<String>> {
+        self.update_session_skills(session_id, |current| {
+            if !current.iter().any(|s| s == name) {
+                return Err(Error::NotFound(format!(
+                    "skill '{name}' isn't pinned to this session"
+                )));
+            }
+            Ok(current.iter().filter(|s| *s != name).cloned().collect())
+        })
+        .await
+    }
+
+    /// Sets a live session's pinned skills to what `change` makes of the
+    /// current ones, validating any it adds.
+    ///
+    /// Validation reads the skills from disk without holding the session
+    /// lock, so the list is committed only if it hasn't changed meanwhile;
+    /// otherwise `change` runs again on the new list.
+    async fn update_session_skills(
+        &self,
+        session_id: &str,
+        change: impl Fn(&[String]) -> Result<Vec<String>>,
+    ) -> Result<Vec<String>> {
+        let not_found = || Error::NotFound(format!("session not found: {session_id}"));
+        let mut current = self
+            .sessions
+            .read()
+            .await
+            .get(session_id)
+            .ok_or_else(not_found)?
+            .skills
+            .clone();
+        loop {
+            let skills = crate::memory::dedup_skills(&change(&current)?);
+            let added: Vec<String> = skills
+                .iter()
+                .filter(|s| !current.contains(s))
+                .cloned()
+                .collect();
+            if !added.is_empty() {
+                let skills_manager = self.memory.skills.clone();
+                tokio::task::spawn_blocking(move || skills_manager.load_skills(&added))
+                    .await
+                    .map_err(Error::from)??;
+            }
+            let mut sessions = self.sessions.write().await;
+            let s = sessions.get_mut(session_id).ok_or_else(not_found)?;
+            if s.skills != current {
+                current = s.skills.clone();
+                continue;
+            }
+            s.skills = skills.clone();
+            s.last_active = Instant::now();
+            return Ok(skills);
+        }
     }
 
     /// Sets a live session's mode; the next turn runs under it.
@@ -459,6 +553,7 @@ impl AgentState {
         prompt: Vec<ContentBlock>,
         permission_gate: Arc<dyn PermissionGate>,
         client_io: Arc<dyn ClientIo>,
+        interaction: Arc<dyn UserInteraction>,
         mut on_update: F,
     ) -> Result<CoreStopReason>
     where
@@ -595,6 +690,7 @@ impl AgentState {
             work_dir: &self.work_dir,
             cwd: &tool_cwd,
             client_io: &*client_io,
+            interaction: &*interaction,
         };
         let run_result = run_agent(
             &*llm,
@@ -808,6 +904,9 @@ pub struct SessionSettings {
     pub mode: AgentMode,
     /// The level chosen for the session, or its provider's.
     pub effort: Effort,
+    /// The skills pinned to the session, in order: their instructions are
+    /// in every turn's system prompt.
+    pub skills: Vec<String>,
 }
 
 /// What [`OpenheimClient::resume_session`](crate::OpenheimClient::resume_session)
@@ -1108,6 +1207,7 @@ mod new_session_tests {
                 vec![ContentBlock::from("hi")],
                 Arc::new(crate::core::permission::AllowAll),
                 Arc::new(crate::core::client_io::NoClientIo),
+                Arc::new(crate::core::interaction::NoInteraction),
                 |_| {},
             )
             .await

@@ -240,7 +240,7 @@ Sessions are the unit of conversation. Each session has its own message history,
 let session = client
     .new_session()
     .model("gpt-4o")                          // optional — overrides the config default
-    .skills(vec!["rust".into(), "tdd".into()]) // optional — names of ~/.openheim/skills/*.md
+    .skills(vec!["rust".into(), "tdd".into()]) // optional — skills to pin, after default_skills
     .cwd("/my/workspace")                      // optional — tools' working directory, inside work_dir
     .start()
     .await?;
@@ -347,10 +347,25 @@ session.set_mode(AgentMode::Execute).await?;
 session.set_effort(Effort::Low).await?;
 client.set_session_effort(session.id(), Effort::Medium).await?;
 
-let settings = session.settings().await?; // provider, model, mode, effort
+let settings = session.settings().await?; // provider, model, mode, effort, skills
 ```
 
 `OpenheimClient::builder().effort(level)` sets the level sessions start at. With a config file or `app_config`, it replaces the `effort` of the provider the builder resolves.
+
+### Pinned skills
+
+A session's pinned skills are in its system prompt on every turn. It starts with the config's `default_skills` followed by `.skills(...)`, and the list can change at any point after; the next prompt uses it and saves it with the conversation. Each call returns the new list.
+
+```rust
+session.add_skill("tdd").await?;              // after those already pinned; no-op if pinned
+session.remove_skill("rules").await?;         // a default skill too; fails if not pinned
+session.set_skills(vec!["rust".into()]).await?; // the whole list
+client.set_session_skills(session.id(), vec![]).await?;
+
+let pinned = session.settings().await?.skills;
+```
+
+Adding a skill that doesn't exist fails. Skills that aren't pinned are still offered to the model on demand; see [skills.md](skills.md#pinned-and-on-demand-skills).
 
 ### Context usage
 
@@ -405,9 +420,41 @@ let session = client
     .permission_gate(Arc::new(CliConfirmGate));
 ```
 
-`PermissionGate::check` is called before a tool call executes — including tool calls made by a `delegate_task` subagent, which asks the parent turn's gate rather than always-allowing. A subagent's calls never appear in the session's events, so for those `request.subagent` holds the subagent's name (`"inline"` for an inline one); show it when asking. Your gate only has to ask. The runtime remembers `AllowAlways`/`RejectAlways` answers for the rest of the session and returns them for matching calls without calling your gate again. Most tools match by tool name; `execute_command` matches only the exact same command string.
+`PermissionGate::check` is called before a tool call executes — including tool calls made by a `delegate_task` subagent, which asks the parent turn's gate rather than always-allowing. A subagent's calls never appear in the session's events, so for those `request.subagent` holds the subagent's name (`"inline"` for an inline one); show it when asking. Your gate only has to ask. The runtime remembers `AllowAlways`/`RejectAlways` answers for the rest of the session and returns them for matching calls without calling your gate again. Most tools match by tool name; `execute_command` matches only the exact same command string. `ask_user` never reaches your gate.
 
-`.client_io(Arc<dyn ClientIo>)` similarly lets `read_file`/`write_file`/`edit_file` be delegated to the embedder's own I/O (e.g. an editor's unsaved buffers) instead of local disk — see [`ClientIo`](../src/core/client_io.rs). `edit_file` uses it for both the read and the write, since an edit is a read followed by a write. A handle from `resume_session` starts from the defaults, so set both again on it.
+`.client_io(Arc<dyn ClientIo>)` similarly lets `read_file`/`write_file`/`edit_file` be delegated to the embedder's own I/O (e.g. an editor's unsaved buffers) instead of local disk — see [`ClientIo`](../src/core/client_io.rs). `edit_file` uses it for both the read and the write, since an edit is a read followed by a write.
+
+`.interaction(Arc<dyn UserInteraction>)` is how the built-in `ask_user` tool (and any custom tool, through `turn.interaction`) asks the user questions mid-turn — see [`UserInteraction`](../src/core/interaction.rs). Without one, `ask_user` tells the model nobody can be asked and to carry on with its best judgment.
+
+```rust,no_run
+use openheim::core::interaction::{
+    QuestionAnswer, QuestionOutcome, QuestionRequest, UserInteraction,
+};
+
+struct CliQuestions;
+
+#[async_trait::async_trait]
+impl UserInteraction for CliQuestions {
+    async fn ask(&self, request: &QuestionRequest) -> QuestionOutcome {
+        let mut answers = Vec::new();
+        for question in &request.questions {
+            let labels: Vec<_> = question.options.iter().map(|o| o.label.as_str()).collect();
+            eprintln!("{} {labels:?}", question.question);
+            let mut line = String::new();
+            if std::io::stdin().read_line(&mut line).is_err() {
+                return QuestionOutcome::Dismissed;
+            }
+            // The user's own words; a picked label would go in `selected`.
+            answers.push(QuestionAnswer::new(Vec::<String>::new(), Some(line.trim().to_string())));
+        }
+        QuestionOutcome::Answered(answers)
+    }
+}
+```
+
+The example reads stdin synchronously for brevity. While `read_line` blocks, nothing else on that task runs, so cancelling the turn cannot interrupt a pending question; a real embedder should read its input without blocking (for example on a separate thread, awaited through a channel).
+
+The questions are separate from the permission gate: `always_allowed_tools` and remembered approvals never answer them. A `delegate_task` subagent's questions go to the same `UserInteraction`. A handle from `resume_session` starts from the defaults, so set the gate, the client I/O and the interaction again on it.
 
 `session.cancel().await` cancels the turn currently in flight for that session (no-op if none is running) — call it from another task while `prompt()` is awaiting. Tool calls the model had already asked for still get a result in the history: ones that finished keep theirs, and the rest are recorded as a `Cancelled by user.` error (each with a `ToolResult` event), so the conversation can carry on with the next prompt.
 
@@ -512,11 +559,12 @@ A turn running on the session is cancelled first, and the delete waits up to 10 
 
 ## Skills
 
-`client.skills()` lists the skills in the data directory's `skills/`, sorted. Each is a Markdown file, `skills/<name>.md`, so read or edit its content there directly.
+`client.skills()` lists the skills in the data directory's `skills/` as `SkillInfo { name, description }`, sorted by name. A skill is a folder, `skills/<name>/SKILL.md`, or a single file, `skills/<name>.md`, so read or edit its content there directly. See [skills.md](skills.md) for the format.
 
 ```rust
-let skills = client.skills()?;
-// → ["debugging", "rust", "tdd"]
+for skill in client.skills()? {
+    println!("{}: {}", skill.name, skill.description.as_deref().unwrap_or("-"));
+}
 ```
 
 History is reached through the session methods above (`list_sessions`, `get_session`, `resume_session`, `delete_session`).

@@ -3,11 +3,12 @@
 //!
 //! # Built-in tools
 //!
-//! Seven tools are available via [`SystemToolExecutor::register_builtins`]
+//! Eight tools are available via [`SystemToolExecutor::register_builtins`]
 //! (`execute_command` only when `allow_shell` is `true`):
 //!
 //! | Name | Description |
 //! |------|-------------|
+//! | `ask_user` | Ask the user 1 to 4 questions (free-text or with options) through the turn's [`UserInteraction`](crate::core::interaction::UserInteraction) and return the answers; never needs approval |
 //! | `execute_command` | Run a shell command (`sh -c` on Unix, `cmd /C` on Windows) in the work directory, with a hard timeout, cancellation, and output caps |
 //! | `read_file` | Read a file from disk |
 //! | `write_file` | Write a file to disk, creating parent directories as needed |
@@ -22,9 +23,10 @@
 //! turn's [`ClientIo`](crate::core::client_io::ClientIo) when one is
 //! available; there is no separate sandbox wrapper.
 //!
-//! With the `rag` feature, an [`OpenheimClient`](crate::OpenheimClient) also
-//! registers `remember`, `search_memory`, `edit_memory`, and `forget`, and
-//! `delegate_task` is always registered.
+//! An [`OpenheimClient`](crate::OpenheimClient) also registers `skill`
+//! (load an installed skill's instructions or one of its files) and
+//! `delegate_task`, and with the `rag` feature `remember`, `search_memory`,
+//! `edit_memory`, and `forget`.
 //!
 //! Additional tools are loaded from MCP servers and registered under the
 //! `{server_name}__{tool_name}` namespace.
@@ -101,6 +103,7 @@
 //! builder.
 
 pub mod args;
+mod ask_user;
 mod capabilities;
 pub(crate) mod delegate;
 mod edit_file;
@@ -111,6 +114,7 @@ mod read_file;
 pub(crate) mod sandbox;
 mod scoped_executor;
 mod search;
+mod skill;
 mod web_fetch;
 mod write_file;
 
@@ -129,6 +133,7 @@ pub(crate) use delegate::DelegateTool;
 pub use execute_command::kill_running_commands;
 pub(crate) use overlay_executor::OverlayExecutor;
 pub(crate) use scoped_executor::ScopedExecutor;
+pub(crate) use skill::SkillTool;
 
 #[async_trait]
 pub trait ToolHandler: Send + Sync {
@@ -139,8 +144,9 @@ pub trait ToolHandler: Send + Sync {
     ///
     /// `turn` is the calling turn's [`TurnContext`]: race long work against
     /// `turn.cancel`, resolve every path with [`TurnContext::resolve_path`]
-    /// (which confines it to `turn.work_dir`), and prefer `turn.client_io` for file
-    /// reads/writes so an editor-hosted client can serve its own buffers.
+    /// (which confines it to `turn.work_dir`), prefer `turn.client_io` for file
+    /// reads/writes so an editor-hosted client can serve its own buffers, and
+    /// ask the user questions through `turn.interaction`.
     async fn execute(&self, args: &str, turn: &TurnContext<'_>) -> Result<String>;
 
     /// Declares what this tool is: read-only or not, its [`ToolKindHint`],
@@ -209,13 +215,14 @@ impl SystemToolExecutor {
         (executor, statuses)
     }
 
-    /// Registers the built-in tools: `read_file`, `write_file`, `edit_file`,
-    /// `list_dir`, `search`, `web_fetch`, and `execute_command` only when
-    /// `allow_shell` is set (the one place it's enforced).
+    /// Registers the built-in tools: `ask_user`, `read_file`, `write_file`,
+    /// `edit_file`, `list_dir`, `search`, `web_fetch`, and `execute_command`
+    /// only when `allow_shell` is set (the one place it's enforced).
     pub fn register_builtins(&mut self, allow_shell: bool) {
         if allow_shell {
             self.register(Box::new(execute_command::ExecuteCommandTool));
         }
+        self.register(Box::new(ask_user::AskUserTool));
         self.register(Box::new(read_file::ReadFileTool));
         self.register(Box::new(write_file::WriteFileTool));
         self.register(Box::new(edit_file::EditFileTool));
@@ -274,6 +281,7 @@ pub(crate) mod test_support {
     use tokio_util::sync::CancellationToken;
 
     use crate::core::client_io::{ClientIo, LineRange, NoClientIo};
+    use crate::core::interaction::NoInteraction;
     use crate::core::permission::{AllowAll, PermissionGate};
     use crate::core::turn::TurnContext;
     use crate::error::Result;
@@ -317,6 +325,7 @@ pub(crate) mod test_support {
                 work_dir: self.work_dir.path(),
                 cwd: self.cwd.as_deref().unwrap_or(self.work_dir.path()),
                 client_io: &*self.client_io,
+                interaction: &NoInteraction,
             }
         }
     }

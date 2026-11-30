@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-11-30
+
+### Added
+
+- `ask_user` tool: the model can ask the user 1 to 4 questions.
+- `UserInteraction`: lets tools ask the user questions mid-turn.
+- `ApprovalScope::NotRequired`: tools that skip the permission gate.
+- Folder skills (`<name>/SKILL.md`) and YAML frontmatter in skills.
+- `skill` tool and a catalog of unpinned skills: the model loads skills on demand.
+- Skill scripts: the model runs them with `execute_command` by their full path.
+- Subagents with the `skill` tool see the skill catalog.
+- Pinned skills can change mid-session: `SessionHandle::{add_skill, remove_skill, set_skills}`, ACP `_openheim/set_skills`, TUI `:skill add|rm`.
+- `SessionSettings::skills`, and `_meta.skills` on ACP `session/new` and `session/load` responses.
+
+### Changed
+
+- **Breaking:** `client.skills()`, `GET /api/skills` and the ACP `initialize` `_meta.skills` return `{ name, description }`.
+
 ## [0.19.0] - 2026-11-17
 
 ### Added
@@ -495,7 +513,8 @@ First public release.
 - Terminal UI.
 - Library API for embedding openheim in a Rust application.
 
-[Unreleased]: https://github.com/weirdstuff-dev/openheim/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/weirdstuff-dev/openheim/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/weirdstuff-dev/openheim/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/weirdstuff-dev/openheim/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/weirdstuff-dev/openheim/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/weirdstuff-dev/openheim/compare/v0.17.0...v0.17.1

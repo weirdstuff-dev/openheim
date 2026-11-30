@@ -84,7 +84,8 @@ impl Wire {
 /// answers permission requests with `permission` (an option kind such as
 /// `allow_once` or `reject_once`) and keeps every notification. With the
 /// `fs` capability it serves `fs/*` requests from `files`, its open
-/// editor buffers keyed by absolute path.
+/// editor buffers keyed by absolute path. It answers `_openheim/ask_user`
+/// with `ask_user_reply` and keeps each request's params.
 pub struct Acp {
     wire: Wire,
     next_id: u64,
@@ -92,6 +93,8 @@ pub struct Acp {
     pub notifications: Vec<Value>,
     pub permission_requests: Vec<Value>,
     pub files: std::collections::HashMap<String, String>,
+    pub ask_user_reply: Value,
+    pub ask_user_requests: Vec<Value>,
     child: Child,
 }
 
@@ -127,6 +130,8 @@ impl Acp {
             notifications: vec![],
             permission_requests: vec![],
             files: Default::default(),
+            ask_user_reply: json!({"outcome": "dismissed"}),
+            ask_user_requests: vec![],
             child,
         };
         acp.call(
@@ -213,6 +218,10 @@ impl Acp {
                 self.files
                     .insert(path, params["content"].as_str().unwrap().into());
                 json!({})
+            }
+            "_openheim/ask_user" => {
+                self.ask_user_requests.push(req["params"].clone());
+                self.ask_user_reply.clone()
             }
             other => panic!("unexpected agent request {other}"),
         };

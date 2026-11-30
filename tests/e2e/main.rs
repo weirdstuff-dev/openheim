@@ -3,6 +3,7 @@
 
 mod acp;
 mod agent;
+mod ask_user;
 mod common;
 mod config;
 mod mcp;
@@ -10,6 +11,7 @@ mod providers;
 mod rag;
 mod server;
 mod sessions;
+mod skills;
 mod smoke;
 mod subagents;
 mod tools;

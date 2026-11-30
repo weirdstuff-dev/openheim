@@ -29,6 +29,7 @@ src/
 │   ├── serve.rs        Connection loop wiring transports to agent-client-protocol
 │   ├── permission.rs   Adapts session/request_permission to core::PermissionGate
 │   ├── client_io.rs    Adapts fs/* requests to core::ClientIo
+│   ├── interaction.rs  Adapts the _openheim/ask_user request to core::UserInteraction
 │   ├── convert.rs      Maps ACP content blocks to core::models::ContentBlock
 │   └── util.rs         Shared ACP vocabulary (session modes, stop reasons, history replay)
 │
@@ -38,6 +39,7 @@ src/
 │   ├── permission.rs   PermissionGate trait — embedder hook for tool-call approval
 │   ├── turn.rs         Cross-cutting turn controls (cancellation, …)
 │   ├── client_io.rs    Optional delegation of file I/O to the ACP client
+│   ├── interaction.rs  UserInteraction trait — mid-turn questions to the user (ask_user)
 │   ├── runtime/        The runtime core — used by acp, the other transports, and the library facade
 │   │   ├── state.rs    AgentState — shared handle, request handlers
 │   │   ├── session.rs  Live session map — state and eviction policy
@@ -60,7 +62,7 @@ src/
 │   ├── mod.rs          MemoryContext — history + skills + system identity
 │   ├── history.rs      HistoryManager — conversation persistence
 │   ├── lease.rs        Advisory cross-process write lease per conversation
-│   ├── skills.rs       SkillsManager — Markdown skill files
+│   ├── skills.rs       SkillsManager — skill folders and files, frontmatter
 │   ├── system.rs       SystemLoader — reads ~/.openheim/system.md
 │   └── prompt.rs       PromptBuilder — assembles structured system message
 │
@@ -77,6 +79,7 @@ src/
 │   ├── mod.rs          ToolHandler / ToolExecutor traits, SystemToolExecutor
 │   ├── args.rs         parse::<T> / NonEmptyString — shared argument decoding
 │   ├── sandbox.rs      validate_path — work_dir boundary used by every file tool
+│   ├── ask_user.rs     Questions to the user through TurnContext::interaction; never needs approval
 │   ├── execute_command.rs
 │   ├── read_file.rs
 │   ├── write_file.rs
@@ -84,6 +87,7 @@ src/
 │   ├── list_dir.rs     Immediate directory contents
 │   ├── search.rs       Regex search across files, ripgrep-style (ripgrep's own crates)
 │   ├── web_fetch.rs    Fetch a public http(s) URL as text (SSRF-guarded)
+│   ├── skill.rs        Load a skill's instructions or one of its files on demand
 │   ├── scoped_executor.rs     ScopedExecutor — tool-name allowlist wrapper
 │   └── delegate.rs            DelegateTool — delegate_task tool (subagents)
 │
@@ -101,6 +105,7 @@ src/
     ├── mod.rs          Entry point — event loop, AgentUpdate channel
     ├── app.rs          App state, command dispatch (:models, :theme, …)
     ├── permission.rs   TUI permission prompt (Allow once/always, Reject)
+    ├── question.rs     TUI questions from ask_user (pick options, type an answer)
     ├── render.rs       Frame rendering, theme colors, chat item layout
     └── types.rs        ChatItem, AgentUpdate, Status, Screen enums
 ```
@@ -144,8 +149,9 @@ User / Client
 │  1. Load conversation from disk (history)   │
 │  2. Load ~/.openheim/system.md (identity)   │
 │  3. Merge default_skills + session skills   │
-│  4. Load skill files by name                │
-│  5. Build PromptBuilder (system message)    │
+│  4. Load pinned skills by name              │
+│  5. List the other skills (catalog)         │
+│  6. Build PromptBuilder (system message)    │
 │                                             │
 │  Returns: (Conversation, PromptBuilder)     │
 └────────────────────┬────────────────────────┘
@@ -197,6 +203,7 @@ User / Client
                       │    edit_memory       │
                       │    forget            │
                       │    delegate_task     │
+                      │    skill             │
                       │  MCP tools:          │
                       │    {server}__{tool}  │
                       │    (via rmcp)        │
@@ -227,12 +234,13 @@ All persistence lives under `~/.openheim/` by default, where `~` is the home dir
 │   ├── {uuid}.jsonl         Conversation messages (appended one per line)
 │   └── …
 ├── skills/
-│   ├── rust.md              Named skill files (Markdown)
+│   ├── review/SKILL.md      Folder skill (frontmatter + instructions, other files beside it)
+│   ├── rust.md              Single-file skill (Markdown)
 │   └── …
 └── memory.db                Long-term memory notes, FTS5 index, and (optionally) sqlite-vec vectors
 ```
 
-`SystemLoader` reads `system.md` on every `prepare()` call; a missing file means the default identity, the same text `openheim init` writes. `HistoryManager` reads and writes each conversation's metadata (`.json`) and message log (`.jsonl`) — see `src/memory/history.rs`'s doc comment for why they're split. `SkillsManager` reads `.md` files from the skills directory. Both history and skills paths are configurable at construction time, which is how the test suite uses temporary directories.
+`SystemLoader` reads `system.md` on every `prepare()` call; a missing file means the default identity, the same text `openheim init` writes. `HistoryManager` reads and writes each conversation's metadata (`.json`) and message log (`.jsonl`) — see `src/memory/history.rs`'s doc comment for why they're split. `SkillsManager` reads `<name>/SKILL.md` folders and `<name>.md` files from the skills directory and strips their YAML frontmatter. Both history and skills paths are configurable at construction time, which is how the test suite uses temporary directories.
 
 ### Long-term memory
 
@@ -266,5 +274,6 @@ Every transport (`stdio`, `ws`, `run`) builds its `AgentState` the same way: `Op
 | Add an external tool source | `src/mcp/` | MCP servers via configuration or `OpenheimBuilder::mcp_server()` |
 | Add a new transport | `src/transport/` | Build via `OpenheimClient::builder().build()`, then call `acp::serve(your_transport, client)` |
 | Gate tool calls on user approval | any embedder | Implement `PermissionGate`, set via `SessionHandle::permission_gate()` |
+| Answer the agent's questions (`ask_user`) | any embedder | Implement `UserInteraction`, set via `SessionHandle::interaction()` |
 
 See [custom-tools.md](./custom-tools.md) and [custom-llm-provider.md](./custom-llm-provider.md) for step-by-step guides.

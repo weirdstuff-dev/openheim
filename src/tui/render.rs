@@ -225,7 +225,9 @@ pub(crate) const WELCOME_COMMANDS: &[(&str, &str)] = &[
     (":mode <name>", "switch mode (execute, plan)"),
     (":effort", "current effort level"),
     (":effort <level>", "set effort (default, low, medium, high)"),
-    (":skills", "available skills"),
+    (":skills", "available skills (● pinned)"),
+    (":skill add <name>", "pin a skill to this session"),
+    (":skill rm <name>", "unpin a skill"),
     (":mcp", "MCP servers"),
     (":theme", "change accent color"),
     (":theme <name>", "apply color directly"),
@@ -716,15 +718,21 @@ fn render_rows_popup(
 pub(crate) fn render_skills_viewer(
     f: &mut Frame,
     area: Rect,
-    items: &[String],
+    items: &[crate::SkillInfo],
+    pinned: &[String],
     scroll: usize,
     theme: Color,
 ) {
-    let max_w = items.iter().map(|s| s.chars().count()).max().unwrap_or(10);
-    let content_w = max_w + 4;
-    let popup_w = ((content_w + 6) as u16)
-        .max(36)
-        .min(area.width.saturating_sub(4));
+    const HINT: &str = " ● pinned · :skill add|rm <name> · ↑/↓  esc ";
+    let name_w = items.iter().map(|s| s.name.width()).max().unwrap_or(10);
+    let desc_w = items
+        .iter()
+        .filter_map(|s| s.description.as_deref())
+        .map(|d| d.width() + 2)
+        .max()
+        .unwrap_or(0);
+    let content_w = name_w + desc_w + 4;
+    let popup_w = ((content_w + 6).max(HINT.width() + 4) as u16).min(area.width.saturating_sub(4));
     let popup_h = ((items.len() + 4) as u16)
         .max(6)
         .min(area.height.saturating_sub(4));
@@ -743,13 +751,7 @@ pub(crate) fn render_skills_viewer(
             ))
             .centered(),
         )
-        .title_bottom(
-            Line::from(Span::styled(
-                " activate: openheim --skills <name>,... · ↑/↓  esc ",
-                dim,
-            ))
-            .centered(),
-        )
+        .title_bottom(Line::from(Span::styled(HINT, dim)).centered())
         .borders(Borders::ALL)
         .border_style(dim);
 
@@ -763,13 +765,27 @@ pub(crate) fn render_skills_viewer(
     let scroll = scroll.min(items.len().saturating_sub(visible_h));
     let end = (scroll + visible_h).min(items.len());
 
+    let desc_room = (inner.width as usize).saturating_sub(name_w + 6);
     let lines: Vec<Line<'static>> = items[scroll..end]
         .iter()
-        .map(|name| {
-            Line::from(vec![
-                Span::raw("  "),
-                Span::styled(name.clone(), Style::default().fg(Color::White)),
-            ])
+        .map(|skill| {
+            let marker = if pinned.contains(&skill.name) {
+                Span::styled("● ", Style::default().fg(theme))
+            } else {
+                Span::raw("  ")
+            };
+            let mut spans = vec![
+                marker,
+                Span::styled(skill.name.clone(), Style::default().fg(Color::White)),
+            ];
+            if let Some(desc) = &skill.description
+                && desc_room > 0
+            {
+                let pad = name_w - skill.name.width() + 2;
+                spans.push(Span::raw(" ".repeat(pad)));
+                spans.push(Span::styled(head_within(desc, desc_room), dim));
+            }
+            Line::from(spans)
         })
         .collect();
 
@@ -938,6 +954,146 @@ pub(crate) fn render_permission_prompt(
     f.render_widget(Paragraph::new(lines), inner);
 }
 
+/// The question on screen: its text, its options (ticked boxes for a
+/// multi-select question), and a free-text row last. Long text keeps the
+/// end in view, where the user is typing.
+pub(crate) fn render_question_prompt(
+    f: &mut Frame,
+    area: Rect,
+    view: &super::question::QuestionView<'_>,
+    theme: Color,
+) {
+    let question = view.question;
+    let popup_w = area.width.saturating_sub(8).clamp(40, 76);
+    let inner_w = popup_w.saturating_sub(2) as usize;
+
+    let text_lines = word_wrap(&question.question, inner_w.max(1));
+    let body_h = text_lines.len() as u16 + 1 /* blank */ + question.options.len() as u16 + 1;
+    let popup_h = (body_h + 2).min(area.height.saturating_sub(4));
+    let popup_rect = centered_popup(area, popup_w, popup_h);
+    f.render_widget(Clear, popup_rect);
+
+    let accent = Style::default().fg(theme);
+    let title = if view.total > 1 {
+        format!(" question {}/{} ", view.number, view.total)
+    } else {
+        " question ".to_string()
+    };
+    let hints = if question.multi_select {
+        " ↑/↓ space: tick  type: own answer  enter  esc: dismiss "
+    } else {
+        " ↑/↓  type: own answer  enter  esc: dismiss "
+    };
+    let block = Block::default()
+        .title(Line::from(Span::styled(title, accent.add_modifier(Modifier::BOLD))).centered())
+        .title_bottom(Line::from(Span::styled(hints, accent)).centered())
+        .borders(Borders::ALL)
+        .border_style(accent);
+    let inner = block.inner(popup_rect);
+    f.render_widget(block, popup_rect);
+    if inner.height == 0 {
+        return;
+    }
+
+    let bold_white = Style::default()
+        .fg(Color::White)
+        .add_modifier(Modifier::BOLD);
+    let text_lines_len = text_lines.len();
+    let mut lines: Vec<Line<'static>> = text_lines
+        .into_iter()
+        .map(|line| Line::styled(line, bold_white))
+        .collect();
+    lines.push(Line::raw(""));
+
+    let inner_w = inner.width as usize;
+    for (i, option) in question.options.iter().enumerate() {
+        let marker = match (question.multi_select, view.checked.get(i).copied()) {
+            (true, Some(true)) => "[x]",
+            (true, _) => "[ ]",
+            (false, _) => " • ",
+        };
+        let label = format!(" {marker} {}", option.label);
+        if i == view.cursor {
+            let row = match &option.description {
+                Some(description) => format!("{label} — {description}"),
+                None => label,
+            };
+            lines.push(highlight_row(&row, inner_w));
+        } else {
+            let mut spans = vec![Span::styled(label, Style::default().fg(Color::White))];
+            if let Some(description) = &option.description {
+                spans.push(Span::styled(
+                    format!(" — {description}"),
+                    Style::default().fg(Color::DarkGray),
+                ));
+            }
+            lines.push(Line::from(spans));
+        }
+    }
+
+    let free_text_selected = view.cursor >= question.options.len();
+    let prefix = if question.options.is_empty() {
+        " answer: "
+    } else {
+        " other: "
+    };
+    let cursor = if free_text_selected { "▏" } else { "" };
+    // Keep the end of a long answer in view.
+    let room = inner_w.saturating_sub(prefix.width() + cursor.width());
+    let typed = tail_within(view.text, room).to_string();
+    if free_text_selected {
+        lines.push(highlight_row(&format!("{prefix}{typed}{cursor}"), inner_w));
+    } else {
+        lines.push(Line::from(vec![
+            Span::styled(prefix, Style::default().fg(Color::DarkGray)),
+            Span::styled(typed, Style::default().fg(Color::White)),
+        ]));
+    }
+
+    // When the popup is too short for every row, scroll just enough to keep
+    // the selected row in view.
+    let active_line = text_lines_len + 1 + view.cursor.min(question.options.len());
+    let scroll = (active_line + 1).saturating_sub(inner.height as usize);
+    let scroll = u16::try_from(scroll).unwrap_or(u16::MAX);
+    f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), inner);
+}
+
+/// `text` cut at a grapheme boundary to fit in `width` terminal cells, ending
+/// in `…` when cut.
+fn head_within(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_string();
+    }
+    let mut used = 0;
+    let mut out = String::new();
+    for grapheme in text.graphemes(true) {
+        used += grapheme.width();
+        if used + 1 > width {
+            break;
+        }
+        out.push_str(grapheme);
+    }
+    if width > 0 {
+        out.push('…');
+    }
+    out
+}
+
+/// The longest suffix of `text` that fits in `width` terminal cells, cut at
+/// grapheme boundaries.
+fn tail_within(text: &str, width: usize) -> &str {
+    let mut used = 0;
+    let mut start = text.len();
+    for (index, grapheme) in text.grapheme_indices(true).rev() {
+        used += grapheme.width();
+        if used > width {
+            break;
+        }
+        start = index;
+    }
+    &text[start..]
+}
+
 fn word_wrap(text: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return text.lines().map(String::from).collect();
@@ -974,7 +1130,15 @@ fn word_wrap(text: &str, width: usize) -> Vec<String> {
 
 #[cfg(test)]
 mod input_scroll_tests {
-    use super::scroll_input_line;
+    use super::{scroll_input_line, tail_within};
+
+    #[test]
+    fn answer_tail_is_measured_in_cells() {
+        assert_eq!(tail_within("hello", 3), "llo");
+        assert_eq!(tail_within("hi", 5), "hi");
+        assert_eq!(tail_within("漢字かなx", 5), "かなx");
+        assert_eq!(tail_within("漢字x", 2), "x");
+    }
 
     #[test]
     fn ascii_fits_without_scrolling() {
